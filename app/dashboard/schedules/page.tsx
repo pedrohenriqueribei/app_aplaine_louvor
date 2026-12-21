@@ -9,6 +9,8 @@ import {
   doc,
   setDoc,
   updateDoc,
+  runTransaction,
+  deleteField,
   query,
   orderBy,
   where,
@@ -1283,6 +1285,47 @@ export default function SchedulesPage() {
     }
   };
 
+  const extractMembersFromRoles = (rolesMap: Record<string, any>): string[] => {
+    const uidSet = new Set<string>();
+    Object.values(rolesMap || {}).forEach((val) => {
+      if (typeof val === "string" && val.trim()) {
+        uidSet.add(val.trim());
+      } else if (Array.isArray(val)) {
+        val.forEach((item) => {
+          if (typeof item === "string" && item.trim()) {
+            uidSet.add(item.trim());
+          }
+        });
+      }
+    });
+    return Array.from(uidSet);
+  };
+
+  const pruneConfirmationsForMembers = (
+    existingData: any,
+    nextMembers: string[]
+  ) => {
+    const memberSet = new Set(nextMembers);
+    const existingConfirmations = (existingData?.confirmations || {}) as Record<string, any>;
+    const preservedConfirmations: Record<string, any> = {};
+    Object.entries(existingConfirmations).forEach(([uid, conf]) => {
+      if (memberSet.has(uid)) {
+        preservedConfirmations[uid] = conf;
+      }
+    });
+    const preservedConfirmed = Array.isArray(existingData?.confirmedMembers)
+      ? existingData.confirmedMembers.filter((uid: string) => memberSet.has(uid))
+      : [];
+    const preservedDeclined = Array.isArray(existingData?.declinedMembers)
+      ? existingData.declinedMembers.filter((uid: string) => memberSet.has(uid))
+      : [];
+    return {
+      confirmations: preservedConfirmations,
+      confirmedMembers: preservedConfirmed,
+      declinedMembers: preservedDeclined,
+    };
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setDateError("");
@@ -1339,74 +1382,52 @@ export default function SchedulesPage() {
         formData.locationName
       );
 
-      // Verify if document exists to merge
+      // Atomic read-merge-write preserving other ministries' fields and confirmations
       const docRef = doc(db, "schedules", scheduleId);
-      const docSnap = await getDoc(docRef);
-      const existingData = docSnap.exists() ? docSnap.data() as any : null;
+      const { existingData, scheduleData } = await runTransaction(db, async (tx) => {
+        const docSnap = await tx.get(docRef);
+        const existing = docSnap.exists() ? (docSnap.data() as any) : null;
 
-      // Preserve existing multimedia values
-      const existingRoles = existingData?.roles || {};
-      const pcOperators = existingRoles.pcOperators || [];
-      const socialMediaOperators = existingRoles.socialMediaOperators || [];
-      const photographyOperators = existingRoles.photographyOperators || [];
-      const cameraOperators = existingRoles.cameraOperators || [];
-      const multimediaNotes = existingData?.multimediaNotes || "";
+        // Preserve all existing roles from other departments (multimedia, dance, custom)
+        const existingRoles = existing?.roles || {};
+        const mergedRoles: Record<string, any> = {
+          ...existingRoles,
+          ...formData.roles,
+        };
 
-      // Overwrite worship roles but merge multimedia roles
-      const mergedRoles = {
-        ...formData.roles,
-        pcOperators,
-        socialMediaOperators,
-        photographyOperators,
-        cameraOperators,
-      };
+        const mergedMembers = extractMembersFromRoles(mergedRoles);
+        const preservedAttendance = pruneConfirmationsForMembers(existing, mergedMembers);
 
-      const worshipMembers = Object.values(formData.roles).filter(Boolean);
-      const membersList = worshipMembers;
-      const multimediaMembers = [
-        ...pcOperators,
-        ...socialMediaOperators,
-        ...photographyOperators,
-        ...cameraOperators
-      ].filter(Boolean);
+        const nextData: Record<string, any> = {
+          ...(existing || {}),
+          id: scheduleId,
+          date: formData.date,
+          churchId: formData.churchId,
+          bandId: formData.bandId || "master",
+          serviceId: formData.serviceId || "",
+          songs: formData.songs,
+          roles: mergedRoles,
+          members: mergedMembers,
+          notes: formData.notes,
+          multimediaNotes: existing?.multimediaNotes || "",
+          locationType: formData.locationType,
+          locationName:
+            formData.locationType === "external" ? formData.locationName : "",
+          rehearsalDate: existing?.rehearsalDate || "",
+          rehearsalTime: existing?.rehearsalTime || "",
+          playlist: existing?.playlist || [],
+          playlistId: existing?.playlistId || "",
+          profileId: selectedProfileId || "padrao",
+          ...preservedAttendance,
+          updatedAt: serverTimestamp(),
+          updatedBy: user?.uid,
+          createdAt: existing?.createdAt || serverTimestamp(),
+          createdBy: existing?.createdBy || user?.uid,
+        };
 
-      // Union of both roles
-      const mergedMembers = Array.from(new Set([...worshipMembers, ...multimediaMembers]));
-
-      const scheduleData = {
-        id: scheduleId,
-        date: formData.date,
-        churchId: formData.churchId,
-        bandId: formData.bandId || "master",
-        serviceId: formData.serviceId || "",
-        songs: formData.songs,
-        roles: mergedRoles,
-        members: mergedMembers,
-        notes: formData.notes,
-        multimediaNotes,
-        locationType: formData.locationType,
-        locationName:
-          formData.locationType === "external" ? formData.locationName : "",
-        rehearsalDate: existingData?.rehearsalDate || "",
-        rehearsalTime: existingData?.rehearsalTime || "",
-        playlist: existingData?.playlist || [],
-        playlistId: existingData?.playlistId || "",
-        profileId: selectedProfileId || "padrao",
-        updatedAt: serverTimestamp(),
-        updatedBy: user?.uid,
-        ...(existingData 
-          ? {
-              createdAt: existingData.createdAt || serverTimestamp(),
-              createdBy: existingData.createdBy || user?.uid,
-            }
-          : {
-              createdAt: serverTimestamp(),
-              createdBy: user?.uid,
-            }
-        ),
-      };
-
-      await setDoc(docRef, scheduleData);
+        tx.set(docRef, nextData);
+        return { existingData: existing, scheduleData: nextData };
+      });
 
       // Record Audit Log
       if (editingSchedule) {
@@ -1444,11 +1465,14 @@ export default function SchedulesPage() {
             ? `Você foi escalado para o evento externo em ${formData.locationName} no dia ${formattedDate}.`
             : `Você foi escalado para o dia ${formattedDate} na ${churchName}.`;
 
+        const membersList = extractMembersFromRoles(formData.roles);
         const savePromises = membersList.map(async (mid) => {
           const notifId = `notif_${Date.now()}_${mid}`;
           return setDoc(doc(db, "notifications", notifId), {
             id: notifId,
             userId: mid,
+            churchId: formData.churchId,
+            senderId: user?.uid || "",
             title: notifTitle,
             body: notifBody,
             type: "schedule",
@@ -2056,77 +2080,51 @@ export default function SchedulesPage() {
         multimediaLocationName
       );
 
-      // Fetch existing scale to preserve worship and main notes fields
+      // Atomic read-merge-write preserving worship, dance, custom roles and confirmations
       const docRef = doc(db, "schedules", scheduleId);
-      const docSnap = await getDoc(docRef);
-      const existingData = docSnap.exists() ? docSnap.data() as any : null;
+      const { existingData, scheduleData } = await runTransaction(db, async (tx) => {
+        const docSnap = await tx.get(docRef);
+        const existing = docSnap.exists() ? (docSnap.data() as any) : null;
 
-      // Extract existing worship variables
-      const existingRoles = existingData?.roles || {};
-      const worshipKeys = [
-        "mainMinister", "drummer", "bassist", "keyboardist", "acousticGuitarist",
-        "electricGuitarist", "baritone", "contralto", "soprano", "mezzoSoprano",
-        "audioTech", "projectionOperator", "mediaCreator", "socialMediaManager"
-      ];
+        const mergedRoles: Record<string, any> = {
+          ...(existing?.roles || {}),
+        };
+        Object.entries(multimediaRolesForm).forEach(([roleKey, value]) => {
+          mergedRoles[roleKey] = value || [];
+        });
 
-      // Build worship roles map using existing fields or default fallback to ""
-      const worshipRoles: any = {};
-      worshipKeys.forEach((k) => {
-        worshipRoles[k] = existingRoles[k] || "";
+        const mergedMembers = extractMembersFromRoles(mergedRoles);
+        const preservedAttendance = pruneConfirmationsForMembers(existing, mergedMembers);
+
+        const nextData: Record<string, any> = {
+          ...(existing || {}),
+          id: scheduleId,
+          date: multimediaDate,
+          churchId: churchId,
+          bandId: existing?.bandId || "master",
+          serviceId: multimediaServiceId || "",
+          songs: existing?.songs || [],
+          roles: mergedRoles,
+          members: mergedMembers,
+          notes: existing?.notes || "",
+          multimediaNotes: multimediaNotes,
+          locationType: multimediaLocationType,
+          locationName: multimediaLocationType === "external" ? multimediaLocationName : "",
+          rehearsalDate: existing?.rehearsalDate || "",
+          rehearsalTime: existing?.rehearsalTime || "",
+          playlist: existing?.playlist || [],
+          playlistId: existing?.playlistId || "",
+          multimediaProfileId: selectedMultimediaProfileId || "padrao",
+          ...preservedAttendance,
+          updatedAt: serverTimestamp(),
+          updatedBy: user?.uid || "system",
+          createdAt: existing?.createdAt || serverTimestamp(),
+          createdBy: existing?.createdBy || user?.uid || "system",
+        };
+
+        tx.set(docRef, nextData);
+        return { existingData: existing, scheduleData: nextData };
       });
-
-      // Construct final roles dictionary containing both active multimedia lists and preserved worship fields
-      const mergedRoles: any = {
-        ...worshipRoles,
-      };
-      Object.entries(multimediaRolesForm).forEach(([roleKey, value]) => {
-        mergedRoles[roleKey] = value || [];
-      });
-
-      // Gather current worship members UIDs
-      const worshipMembers = worshipKeys.map(k => worshipRoles[k]).filter(Boolean);
-
-      // Union of both teams
-      const mergedMembers = Array.from(new Set([...worshipMembers, ...allAssignedUids]));
-
-      // Preserve other worship properties
-      const bandId = existingData?.bandId || "master";
-      const songs = existingData?.songs || [];
-      const worshipNotes = existingData?.notes || "";
-
-      const scheduleData = {
-        id: scheduleId,
-        date: multimediaDate,
-        churchId: churchId,
-        bandId: bandId,
-        serviceId: multimediaServiceId || "",
-        songs: songs,
-        roles: mergedRoles,
-        members: mergedMembers,
-        notes: worshipNotes,
-        multimediaNotes: multimediaNotes,
-        locationType: multimediaLocationType,
-        locationName: multimediaLocationType === "external" ? multimediaLocationName : "",
-        rehearsalDate: existingData?.rehearsalDate || "",
-        rehearsalTime: existingData?.rehearsalTime || "",
-        playlist: existingData?.playlist || [],
-        playlistId: existingData?.playlistId || "",
-        multimediaProfileId: selectedMultimediaProfileId || "padrao",
-        updatedAt: serverTimestamp(),
-        updatedBy: user?.uid || "system",
-        ...(existingData 
-          ? {
-              createdAt: existingData.createdAt || serverTimestamp(),
-              createdBy: existingData.createdBy || user?.uid || "system",
-            }
-          : {
-              createdAt: serverTimestamp(),
-              createdBy: user?.uid || "system",
-            }
-        ),
-      };
-
-      await setDoc(docRef, scheduleData);
 
       // Record Audit Log
       if (existingData) {
@@ -2392,56 +2390,53 @@ export default function SchedulesPage() {
       );
 
       const docRef = doc(db, "schedules", scheduleId);
-      const docSnap = await getDoc(docRef);
-      const existingData = docSnap.exists() ? docSnap.data() as any : null;
+      const { existingData, scheduleData } = await runTransaction(db, async (tx) => {
+        const docSnap = await tx.get(docRef);
+        const existing = docSnap.exists() ? (docSnap.data() as any) : null;
 
-      // Preserve existing worship and multimedia roles
-      const mergedRoles: any = {
-        ...(existingData?.roles || {}),
-      };
-      Object.entries(danceRolesForm).forEach(([roleKey, value]) => {
-        mergedRoles[roleKey] = value || [];
+        // Preserve existing worship, multimedia, and custom roles
+        const mergedRoles: Record<string, any> = {
+          ...(existing?.roles || {}),
+        };
+        Object.entries(danceRolesForm).forEach(([roleKey, value]) => {
+          mergedRoles[roleKey] = value || [];
+        });
+
+        const mergedMembers = extractMembersFromRoles(mergedRoles);
+        const preservedAttendance = pruneConfirmationsForMembers(existing, mergedMembers);
+
+        const nextData: Record<string, any> = {
+          ...(existing || {}),
+          id: scheduleId,
+          date: danceDate,
+          churchId: churchId,
+          bandId: existing?.bandId || "master",
+          serviceId: danceServiceId || "",
+          songs: existing?.songs || [],
+          roles: mergedRoles,
+          members: mergedMembers,
+          notes: existing?.notes || "",
+          multimediaNotes: existing?.multimediaNotes || "",
+          danceNotes: danceNotes,
+          choreography: danceChoreography,
+          costume: danceCostume,
+          locationType: danceLocationType,
+          locationName: danceLocationType === "external" ? danceLocationName : "",
+          rehearsalDate: existing?.rehearsalDate || "",
+          rehearsalTime: existing?.rehearsalTime || "",
+          playlist: existing?.playlist || [],
+          playlistId: existing?.playlistId || "",
+          danceProfileId: selectedDanceProfileId || "padrao",
+          ...preservedAttendance,
+          updatedAt: serverTimestamp(),
+          updatedBy: user?.uid || "system",
+          createdAt: existing?.createdAt || serverTimestamp(),
+          createdBy: existing?.createdBy || user?.uid || "system",
+        };
+
+        tx.set(docRef, nextData);
+        return { existingData: existing, scheduleData: nextData };
       });
-
-      const existingMembers = existingData?.members || [];
-      const mergedMembers = Array.from(new Set([...existingMembers, ...allAssignedUids]));
-
-      const scheduleData = {
-        id: scheduleId,
-        date: danceDate,
-        churchId: churchId,
-        bandId: existingData?.bandId || "master",
-        serviceId: danceServiceId || "",
-        songs: existingData?.songs || [],
-        roles: mergedRoles,
-        members: mergedMembers,
-        notes: existingData?.notes || "",
-        multimediaNotes: existingData?.multimediaNotes || "",
-        danceNotes: danceNotes,
-        choreography: danceChoreography,
-        costume: danceCostume,
-        locationType: danceLocationType,
-        locationName: danceLocationType === "external" ? danceLocationName : "",
-        rehearsalDate: existingData?.rehearsalDate || "",
-        rehearsalTime: existingData?.rehearsalTime || "",
-        playlist: existingData?.playlist || [],
-        playlistId: existingData?.playlistId || "",
-        danceProfileId: selectedDanceProfileId || "padrao",
-        updatedAt: serverTimestamp(),
-        updatedBy: user?.uid || "system",
-        ...(existingData
-          ? {
-              createdAt: existingData.createdAt || serverTimestamp(),
-              createdBy: existingData.createdBy || user?.uid || "system",
-            }
-          : {
-              createdAt: serverTimestamp(),
-              createdBy: user?.uid || "system",
-            }
-        ),
-      };
-
-      await setDoc(docRef, scheduleData);
 
       // Record Audit Log
       if (existingData) {
@@ -3396,9 +3391,9 @@ export default function SchedulesPage() {
       let currentConfirmed = [...((viewSchedule as any).confirmedMembers || [])];
       let currentDeclined = [...((viewSchedule as any).declinedMembers || [])];
 
-      let newConfData: any = null;
+      let firestoreUpdate: Record<string, any> = {};
       if (newStatus === "confirmed") {
-        newConfData = {
+        const newConfData = {
           status: "confirmed",
           confirmedAt: nowStr,
           userName: mName,
@@ -3410,8 +3405,14 @@ export default function SchedulesPage() {
         currentConfirmations[uid] = newConfData;
         if (!currentConfirmed.includes(uid)) currentConfirmed.push(uid);
         currentDeclined = currentDeclined.filter((id) => id !== uid);
+        firestoreUpdate = {
+          [`confirmations.${uid}`]: newConfData,
+          confirmedMembers: arrayUnion(uid),
+          declinedMembers: arrayRemove(uid),
+          updatedAt: serverTimestamp(),
+        };
       } else if (newStatus === "declined") {
-        newConfData = {
+        const newConfData = {
           status: "declined",
           declinedAt: nowStr,
           userName: mName,
@@ -3423,19 +3424,31 @@ export default function SchedulesPage() {
         currentConfirmations[uid] = newConfData;
         if (!currentDeclined.includes(uid)) currentDeclined.push(uid);
         currentConfirmed = currentConfirmed.filter((id) => id !== uid);
+        firestoreUpdate = {
+          [`confirmations.${uid}`]: newConfData,
+          declinedMembers: arrayUnion(uid),
+          confirmedMembers: arrayRemove(uid),
+          updatedAt: serverTimestamp(),
+        };
       } else {
         delete currentConfirmations[uid];
         currentConfirmed = currentConfirmed.filter((id) => id !== uid);
         currentDeclined = currentDeclined.filter((id) => id !== uid);
+        firestoreUpdate = {
+          [`confirmations.${uid}`]: deleteField(),
+          confirmedMembers: arrayRemove(uid),
+          declinedMembers: arrayRemove(uid),
+          updatedAt: serverTimestamp(),
+        };
       }
+
+      await updateDoc(doc(db, "schedules", viewSchedule.id), firestoreUpdate);
 
       const updatePayload: Record<string, any> = {
         confirmedMembers: currentConfirmed,
         declinedMembers: currentDeclined,
         confirmations: currentConfirmations,
       };
-
-      await updateDoc(doc(db, "schedules", viewSchedule.id), updatePayload);
 
       setSelectedScheduleForView((prev) => {
         if (!prev || prev.id !== viewSchedule.id) return prev;

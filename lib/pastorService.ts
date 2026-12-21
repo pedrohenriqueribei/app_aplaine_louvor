@@ -282,14 +282,22 @@ export async function createPastorAccount(
 
   // 6. Sincronização secundária com rota interna de visitantes/info
   try {
-    fetch("/api/visitors/church-info", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: churchId,
-        pastor: title === "Pastor Titular" ? cleanName : churchData.pastor || cleanName,
-      }),
-    }).catch(() => {});
+    auth.currentUser
+      ?.getIdToken()
+      .then((token) =>
+        fetch("/api/visitors/church-info", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            id: churchId,
+            pastor: title === "Pastor Titular" ? cleanName : churchData.pastor || cleanName,
+          }),
+        })
+      )
+      .catch(() => {});
   } catch {
     // ignore
   }

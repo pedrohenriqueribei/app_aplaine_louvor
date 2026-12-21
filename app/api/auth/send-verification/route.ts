@@ -1,13 +1,45 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomInt } from "crypto";
+import { adminAuth } from "@/lib/firebase-admin";
+import { isDevOtpPreviewAllowed, sendTransactionalEmail } from "@/lib/email";
 import {
   getVerificationRecord,
   saveVerificationRecord,
 } from "@/lib/verificationCodesStore";
 
+async function authenticateUser(req: NextRequest): Promise<{ uid: string; email?: string } | NextResponse> {
+  const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return NextResponse.json(
+      { error: "Autenticação obrigatória. Token Bearer não fornecido." },
+      { status: 401 }
+    );
+  }
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    return NextResponse.json(
+      { error: "Token de autenticação inválido." },
+      { status: 401 }
+    );
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    return { uid: decoded.uid, email: decoded.email };
+  } catch {
+    return NextResponse.json(
+      { error: "Sessão inválida ou expirada. Faça login novamente." },
+      { status: 401 }
+    );
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
+    const authResult = await authenticateUser(req);
+    if (authResult instanceof NextResponse) return authResult;
+
     const body = await req.json();
-    const { email, userId, churchName } = body;
+    const { email, userId } = body;
 
     if (!email || !userId) {
       return NextResponse.json(
@@ -18,6 +50,14 @@ export async function POST(req: NextRequest) {
 
     const cleanUserId = String(userId).trim();
     const cleanEmail = String(email).toLowerCase().trim();
+
+    if (authResult.uid !== cleanUserId) {
+      return NextResponse.json(
+        { error: "Você não tem permissão para solicitar verificação para outra conta." },
+        { status: 403 }
+      );
+    }
+
     const now = Date.now();
 
     // Check if there is already a recent code requested in the last 60 seconds (rate limiting)
@@ -37,22 +77,49 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Generate secure 6-digit numeric code (e.g. "482901")
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    // Generate cryptographically secure 6-digit numeric code
+    const code = randomInt(100000, 1000000).toString();
     const expiresAt = now + 10 * 60 * 1000; // 10 minutes from now
 
     await saveVerificationRecord(cleanUserId, cleanEmail, code, expiresAt);
 
-    console.log(
-      `[APPLANE - VERIFICAÇÃO DE E-MAIL] Código gerado para ${cleanEmail}: ${code} (Válido por 10 minutos)`
-    );
+    const devPreview = isDevOtpPreviewAllowed();
+    const emailResult = await sendTransactionalEmail({
+      to: cleanEmail,
+      subject: "Seu código de verificação - Applane",
+      text: `Seu código de verificação no Applane é: ${code}. Ele é válido por 10 minutos. Se você não solicitou este código, ignore este e-mail.`,
+      html: `<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;">
+        <h2 style="color:#1e3a8a;margin-bottom:12px;">Confirme seu e-mail no Applane</h2>
+        <p style="color:#334155;">Use o código abaixo para confirmar seu endereço de e-mail:</p>
+        <div style="font-size:32px;font-weight:800;letter-spacing:6px;background:#eff6ff;color:#1e3a8a;padding:16px 20px;border-radius:12px;text-align:center;margin:20px 0;">${code}</div>
+        <p style="color:#64748b;font-size:13px;">Este código expira em 10 minutos. Se você não solicitou esta verificação, ignore esta mensagem.</p>
+      </div>`,
+    });
+
+    if (!emailResult.sent && !devPreview) {
+      console.error(
+        `[APPLANE - VERIFICAÇÃO DE E-MAIL] Provedor de e-mail indisponível para UID ${cleanUserId}: ${emailResult.error}`
+      );
+      return NextResponse.json(
+        {
+          error:
+            "Serviço de envio de e-mail indisponível no momento. Tente novamente mais tarde.",
+        },
+        { status: 503 }
+      );
+    }
+
+    if (devPreview && !emailResult.sent) {
+      console.log(
+        `[DEV - VERIFICAÇÃO DE E-MAIL] Código gerado para ${cleanEmail}: ${code} (Válido por 10 minutos)`
+      );
+    }
 
     return NextResponse.json({
       success: true,
       message: "Código de validação enviado com sucesso para seu e-mail!",
       expiresAt,
-      // devCode is included so preview/testing environments can verify instantly
-      devCode: code,
+      ...(devPreview ? { devCode: code } : {}),
     });
   } catch (error: any) {
     console.error("Erro ao gerar/enviar código de validação:", error);

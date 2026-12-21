@@ -125,16 +125,41 @@ export async function requireTenantAuth(
   };
 
   if (options?.requiredLeadership && !isSuperAdmin) {
-    const isPastor = ['pastor', 'pastor_titular', 'pastor_auxiliar', 'líder'].includes(tenantUser.role || '');
-    const isDeptLeader = Object.values(tenantUser.roles || {}).some(
-      (deptRoles: any) => Array.isArray(deptRoles) && deptRoles.some((r: string) => r.includes('leader') || r.includes('lider'))
+    const leadershipRoleNames = [
+      'pastor',
+      'pastor_titular',
+      'pastor_auxiliar',
+      'lider',
+      'líder',
+      'leader',
+      'admin',
+      'main_minister',
+      'mainMinister',
+    ];
+    const isPastor = leadershipRoleNames.includes(tenantUser.role || '');
+    const isDeptLeader = Object.entries(tenantUser.roles || {}).some(
+      ([dept, deptRoles]: [string, any]) =>
+        Array.isArray(deptRoles) &&
+        deptRoles.some((r: string) => {
+          const norm = String(r || '').toLowerCase();
+          return (
+            norm.includes('leader') ||
+            norm.includes('lider') ||
+            norm === 'main_minister' ||
+            norm === 'mainminister' ||
+            norm === 'pastor' ||
+            norm === 'pastor_titular' ||
+            norm === 'pastor_auxiliar' ||
+            (dept === 'secretariat' && norm === 'admin')
+          );
+        })
     );
 
     if (!isPastor && !isDeptLeader) {
       throw new TenantAuthError(
         403,
         'INSUFFICIENT_PERMISSIONS',
-        'Operação restrita à liderança pastoral ou departamental da igreja.'
+        'Operação restrita à liderança pastoral, secretaria ou departamental da igreja.'
       );
     }
   }

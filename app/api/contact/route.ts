@@ -6,6 +6,31 @@ import {
   deleteContactMessage,
   ContactCategory,
 } from "@/lib/contactStore";
+import { requireTenantAuth, TenantAuthError } from "@/lib/tenant-guard";
+
+async function requireSuperAdmin(req: NextRequest): Promise<NextResponse | null> {
+  try {
+    const tenant = await requireTenantAuth(req, { allowOrphanForProfileSetup: true });
+    if (!tenant.isSuperAdmin) {
+      return NextResponse.json(
+        { error: "Acesso negado. Operação restrita a administradores globais." },
+        { status: 403 }
+      );
+    }
+    return null;
+  } catch (err: any) {
+    if (err instanceof TenantAuthError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status }
+      );
+    }
+    return NextResponse.json(
+      { error: "Erro ao validar autenticação." },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -89,6 +114,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const denied = await requireSuperAdmin(req);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(req.url);
     const status = searchParams.get("status");
@@ -134,6 +162,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const denied = await requireSuperAdmin(req);
+  if (denied) return denied;
+
   try {
     const body = await req.json();
     const { id, status, adminNotes } = body;
@@ -172,6 +203,9 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const denied = await requireSuperAdmin(req);
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");

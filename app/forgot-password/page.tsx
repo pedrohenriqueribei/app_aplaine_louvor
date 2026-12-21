@@ -104,7 +104,7 @@ function ForgotPasswordContent() {
         setErrorMessage(data.error || "Não foi possível enviar o código de recuperação.");
       } else {
         setCooldown(data.cooldownRemaining || 60);
-        if (data.devCode) {
+        if (process.env.NODE_ENV === "development" && data.devCode) {
           setPreviewDevCode(data.devCode);
         }
         setStatusMessage(
@@ -144,7 +144,7 @@ function ForgotPasswordContent() {
         setErrorMessage(data.error || "Não foi possível reenviar o código agora.");
       } else {
         setCooldown(data.cooldownRemaining || 60);
-        if (data.devCode) {
+        if (process.env.NODE_ENV === "development" && data.devCode) {
           setPreviewDevCode(data.devCode);
         }
         setStatusMessage("Um novo código de 6 dígitos foi enviado para o seu e-mail!");
@@ -424,8 +424,8 @@ function ForgotPasswordContent() {
             </motion.div>
           )}
 
-          {/* Development / Preview Testing Assistance Banner */}
-          {previewDevCode && step === "verify" && (
+          {/* Development-only Testing Assistance Banner */}
+          {process.env.NODE_ENV === "development" && previewDevCode && step === "verify" && (
             <motion.div
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}

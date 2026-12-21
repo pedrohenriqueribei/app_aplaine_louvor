@@ -6,6 +6,7 @@ import {
   saveChurchToStore,
   ChurchRecord,
 } from "@/lib/churchesStore";
+import { withTenantGuard, validateTenantAccess } from "@/lib/tenant-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -153,15 +154,26 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/visitors/church-info
- * Allows authenticated client dashboard to sync registered churches with the server cache
+ * Allows authenticated leadership of the church (or super admin) to sync registered churches with the server cache
  */
-export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    if (body && body.id && body.name) {
+export const POST = withTenantGuard(
+  async (req: NextRequest, tenant) => {
+    try {
+      const body = await req.json();
+      if (!body || !body.id) {
+        return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+      }
+
+      const targetChurchId = String(body.id).trim();
+      validateTenantAccess(targetChurchId, tenant);
+
+      if (!body.name && !body.pastor) {
+        return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
+      }
+
       const saved = saveChurchToStore({
-        id: String(body.id),
-        name: String(body.name),
+        id: targetChurchId,
+        name: body.name ? String(body.name) : "",
         address: body.address || "",
         pastor: body.pastor || "",
         worshipMinistryName: body.worshipMinistryName || "",
@@ -171,9 +183,10 @@ export async function POST(req: NextRequest) {
         active: body.active ?? true,
       });
       return NextResponse.json({ success: true, church: saved });
+    } catch (err: any) {
+      if (err?.name === "TenantAuthError") throw err;
+      return NextResponse.json({ error: err?.message || "Sync error" }, { status: 500 });
     }
-    return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message || "Sync error" }, { status: 500 });
-  }
-}
+  },
+  { requiredLeadership: true }
+);

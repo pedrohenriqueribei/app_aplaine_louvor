@@ -52,7 +52,6 @@ function RegisterForm() {
   const danceRolesList = [
     { id: "dancer", label: "Dançarino(a)" },
     { id: "choreographer", label: "Coreógrafo(a)" },
-    { id: "dance_leader", label: "Líder de Dança" },
     { id: "costume_manager", label: "Figurino & Acessórios" },
     { id: "rehearsal_director", label: "Diretor(a) de Ensaio" },
   ];
@@ -77,7 +76,6 @@ function RegisterForm() {
   ]);
 
   const [dynamicMultimediaRoles, setDynamicMultimediaRoles] = useState<any[]>([
-    { id: "multimedia_leader", label: "Líder de Multimídia" },
     { id: "pc_operator", label: "Operador de PC" },
     { id: "social_media_operator", label: "Operador de Redes Sociais" },
     { id: "photography_operator", label: "Fotógrafo" },
@@ -161,7 +159,6 @@ function RegisterForm() {
 
           const finalRoles: { id: string; label: string }[] = [];
           
-          finalRoles.push({ id: "multimedia_leader", label: "Líder de Multimídia" });
           finalRoles.push({ id: "audio_operator", label: "Operador de Áudio" });
 
           Object.entries(rolesConfig).forEach(([key, configVal]: [string, any]) => {
@@ -222,36 +219,56 @@ function RegisterForm() {
         }
       }
 
-      const multimediaRoles = selectedRole === "multimidia" ? [...instrumentsSelected] : [];
-      if (multimediaRoles.includes("multimedia_leader") && !multimediaRoles.includes("leader")) {
-        multimediaRoles.push("leader");
-      }
+      // Autocadastro público permite apenas funções comuns de integrante/voluntário.
+      // Promoções para liderança ou administração devem ser concedidas por pastor/admin existente.
+      const forbiddenSelfAssignRoles = new Set([
+        "leader",
+        "lider",
+        "líder",
+        "admin",
+        "super_admin",
+        "pastor",
+        "pastor_titular",
+        "pastor_auxiliar",
+        "main_minister",
+        "mainMinister",
+        "worship_leader",
+        "multimedia_leader",
+        "dance_leader",
+        "secretariat_leader",
+      ]);
 
-      const danceRoles = selectedRole === "danca" ? [...instrumentsSelected] : [];
-      if (danceRoles.includes("dance_leader") && !danceRoles.includes("leader")) {
-        danceRoles.push("leader");
-      }
+      const multimediaRoles =
+        selectedRole === "multimidia"
+          ? instrumentsSelected.filter((r) => !forbiddenSelfAssignRoles.has(r))
+          : [];
+
+      const danceRoles =
+        selectedRole === "danca"
+          ? instrumentsSelected.filter((r) => !forbiddenSelfAssignRoles.has(r))
+          : [];
       if (selectedRole === "danca" && danceRoles.length === 0) {
         danceRoles.push("dancer");
       }
 
       const userRoles: Record<string, string[]> = {
-        worship: selectedRole === "musico" ? instrumentsSelected : [],
+        worship:
+          selectedRole === "musico"
+            ? instrumentsSelected.filter((r) => !forbiddenSelfAssignRoles.has(r))
+            : [],
         multimedia: multimediaRoles,
-        secretariat: selectedRole === "secretaria" ? ["admin"] : [],
+        secretariat: selectedRole === "secretaria" ? ["membro"] : [],
         dance: danceRoles,
       };
 
       // Support dynamic ministries (biblico, acolhimento, intercessao, evangelismo, tesouraria, patrimonio, etc.)
       if (
         selectedRole &&
-        !["musico", "multimidia", "secretaria", "danca"].includes(selectedRole)
+        !["musico", "multimidia", "secretaria", "danca", "pastor"].includes(selectedRole)
       ) {
-        userRoles[selectedRole] =
-          instrumentsSelected.length > 0 ? instrumentsSelected : ["membro"];
+        const safeRoles = instrumentsSelected.filter((r) => !forbiddenSelfAssignRoles.has(r));
+        userRoles[selectedRole] = safeRoles.length > 0 ? safeRoles : ["membro"];
       }
-
-      const isPastorRegistration = selectedRole === "pastor";
 
       await signUpWithEmail(email, password, name, {
         phone,
@@ -260,8 +277,7 @@ function RegisterForm() {
         vocalRange: selectedRole === "musico" ? vocalRange : "",
         churchId: churchIdFromUrl || "",
         roles: userRoles,
-        role: isPastorRegistration ? "pastor" : undefined,
-        pastoralTitle: isPastorRegistration ? "Pastor" : undefined,
+        role: "membro",
         danceStyles: selectedRole === "danca" ? danceStylesSelected : [],
       });
 
@@ -469,7 +485,7 @@ function RegisterForm() {
                       Outros Ministérios / Voluntário
                     </h3>
                     <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                      Ensino Bíblico, Acolhimento, Intercessão, Evangelismo, Tesouraria, Patrimônio ou Liderança.
+                      Ensino Bíblico, Acolhimento, Intercessão, Evangelismo, Tesouraria ou Patrimônio (liderança é atribuída por um pastor/admin).
                     </p>
                   </div>
                 </button>

@@ -303,22 +303,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await signInWithEmailAndPassword(auth, email, pass);
   };
 
-  const signUpWithEmail = async (email: string, pass: string, name: string, data: { phone: string, instruments: string[], vocalRange: string, churchId?: string, roles?: { worship?: string[], multimedia?: string[], secretariat?: string[], dance?: string[] }, danceStyles?: string[], danceGroups?: string[], [key: string]: any }) => {
+  const signUpWithEmail = async (email: string, pass: string, name: string, data: { phone: string, instruments: string[], vocalRange: string, churchId?: string, roles?: { worship?: string[], multimedia?: string[], secretariat?: string[], dance?: string[], [key: string]: string[] | undefined }, danceStyles?: string[], danceGroups?: string[], dataNascimento?: any, [key: string]: any }) => {
+    // 1. Validate required fields before creating the Firebase Auth user
+    const cleanName = String(name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPhone = String(data.phone || '').trim();
+    const cleanPassword = String(pass || '');
+
+    if (!cleanName || cleanName.length > 100) {
+      throw new Error('Por favor, informe um nome válido (até 100 caracteres).');
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || cleanEmail.length > 100) {
+      throw new Error('Por favor, informe um endereço de e-mail válido.');
+    }
+    if (cleanPassword.length < 6) {
+      throw new Error('A senha deve ter pelo menos 6 caracteres.');
+    }
+    if (cleanPhone.length > 40) {
+      throw new Error('Número de telefone inválido.');
+    }
+
+    // 2. Sanitize roles so self-registration can never assign privileged leadership/admin roles
+    const privilegedTokens = new Set([
+      'leader', 'lider', 'líder', 'admin', 'super_admin',
+      'pastor', 'pastor_titular', 'pastor_auxiliar',
+      'main_minister', 'mainminister',
+      'worship_leader', 'multimedia_leader', 'dance_leader', 'secretariat_leader',
+    ]);
+    const rawRoles = data.roles || {};
+    const sanitizedRoles: Record<string, string[]> = {
+      worship: [],
+      multimedia: [],
+      secretariat: [],
+      dance: [],
+    };
+    Object.entries(rawRoles).forEach(([dept, deptRoles]) => {
+      if (Array.isArray(deptRoles)) {
+        sanitizedRoles[dept] = deptRoles.filter(
+          (r) => typeof r === 'string' && !privilegedTokens.has(r.trim().toLowerCase())
+        );
+      }
+    });
+
     signingUpRef.current = true;
+    let createdAuthUser: User | null = null;
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email, pass);
+      const userCredential = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPassword);
       const user = userCredential.user;
-      
-      const defaultRoles = { worship: [], multimedia: [], secretariat: [], dance: [] };
+      createdAuthUser = user;
+
       const newUserData: any = {
         uid: user.uid,
-        name: name,
-        email: email,
-        phone: data.phone,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
         instruments: data.instruments || [],
         vocalRange: data.vocalRange || '',
         churchId: data.churchId || '',
-        roles: data.roles || defaultRoles,
+        role: 'membro',
+        roles: sanitizedRoles,
         status: 'active',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -326,6 +369,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         updatedBy: user.uid
       };
 
+      if (data.dataNascimento !== undefined && data.dataNascimento !== null && data.dataNascimento !== '') {
+        newUserData.dataNascimento = data.dataNascimento;
+      }
       if (data.danceStyles && Array.isArray(data.danceStyles)) {
         newUserData.danceStyles = data.danceStyles;
       }
@@ -336,10 +382,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await setDoc(doc(db, 'users', user.uid), newUserData);
 
       // Save user to the respective church department subcollections if churchId is supplied
-      if (data.churchId && data.roles) {
+      if (data.churchId) {
         const depts = ['worship', 'multimedia', 'secretariat', 'dance'] as const;
         for (const dept of depts) {
-          const deptRoles = data.roles[dept] || [];
+          const deptRoles = sanitizedRoles[dept] || [];
           if (deptRoles.length > 0) {
             const memberRef = doc(db, 'churches', data.churchId, 'departments', dept, 'members', user.uid);
             const memberData: any = {
@@ -358,6 +404,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
       }
+    } catch (err) {
+      // Roll back Auth user if Firestore persistence fails to avoid orphan accounts
+      if (createdAuthUser) {
+        try {
+          await createdAuthUser.delete();
+        } catch (rollbackErr) {
+          console.warn('Could not roll back orphaned Auth user:', rollbackErr);
+        }
+      }
+      throw err;
     } finally {
       signingUpRef.current = false;
     }

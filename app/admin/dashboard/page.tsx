@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { db } from '@/lib/firebase';
+import { db, auth } from '@/lib/firebase';
 import { collection, getDocs, doc, setDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { Building2, Users, Loader2, Plus, Edit2, ShieldCheck, CheckCircle2, AlertTriangle, Play, Pause, Settings, MessageSquare } from 'lucide-react';
 import Link from 'next/link';
@@ -55,11 +55,16 @@ export default function AdminDashboard() {
     }
 
     try {
-      const res = await fetch('/api/contact');
-      if (res.ok) {
-        const json = await res.json();
-        setTotalMessagesCount(json.total || 0);
-        setUnreadMessagesCount(json.unreadCount || 0);
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        const res = await fetch('/api/contact', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (res.ok) {
+          const json = await res.json();
+          setTotalMessagesCount(json.total || 0);
+          setUnreadMessagesCount(json.unreadCount || 0);
+        }
       }
     } catch (error) {
       console.warn('Error fetching contact messages for admin dashboard:', error);

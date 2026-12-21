@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { db } from "@/lib/firebase";
+import { db, auth } from "@/lib/firebase";
 import {
   collection,
   query,
@@ -90,12 +90,17 @@ export default function AdminMessagesPage() {
     async function loadData() {
       // Fetch via API route first (guarantees data even if firestore rules are restrictive)
       try {
-        const res = await fetch("/api/contact");
-        if (res.ok) {
-          const json = await res.json();
-          if (Array.isArray(json.messages)) {
-            setMessages(json.messages);
-            setLoading(false);
+        const idToken = await auth.currentUser?.getIdToken();
+        if (idToken) {
+          const res = await fetch("/api/contact", {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (res.ok) {
+            const json = await res.json();
+            if (Array.isArray(json.messages)) {
+              setMessages(json.messages);
+              setLoading(false);
+            }
           }
         }
       } catch (e) {
@@ -154,11 +159,17 @@ export default function AdminMessagesPage() {
 
     // 2. Update via API
     try {
-      await fetch("/api/contact", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, status: newStatus }),
-      });
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        await fetch("/api/contact", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ id, status: newStatus }),
+        });
+      }
     } catch (e) {
       console.warn("API update status warning:", e);
     }
@@ -181,11 +192,17 @@ export default function AdminMessagesPage() {
 
     const id = selectedMessage.id;
     try {
-      await fetch("/api/contact", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, adminNotes }),
-      });
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        await fetch("/api/contact", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ id, adminNotes }),
+        });
+      }
 
       try {
         await updateDoc(doc(db, "contact_messages", id), {
@@ -217,7 +234,13 @@ export default function AdminMessagesPage() {
     }
 
     try {
-      await fetch(`/api/contact?id=${id}`, { method: "DELETE" });
+      const idToken = await auth.currentUser?.getIdToken();
+      if (idToken) {
+        await fetch(`/api/contact?id=${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+      }
     } catch (e) {
       console.warn("API delete message warning:", e);
     }

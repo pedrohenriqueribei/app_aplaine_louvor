@@ -195,11 +195,24 @@ export default function ChurchesPage() {
         }).catch(console.warn);
 
         // Sync with server cache for visitor forms
-        fetch("/api/visitors/church-info", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: newId, name: formData.name, pastor: formData.pastor, address: formData.address }),
-        }).catch(() => {});
+        auth.currentUser
+          ?.getIdToken()
+          .then((token) =>
+            fetch("/api/visitors/church-info", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                id: newId,
+                name: formData.name,
+                pastor: formData.pastor,
+                address: formData.address,
+              }),
+            })
+          )
+          .catch(() => {});
       }
 
       // If pastor account creation was requested

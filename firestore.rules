@@ -57,13 +57,26 @@ service cloud.firestore {
     }
 
     function leaderRoles() {
-      return ['leader', 'main_minister', 'mainMinister', 'multimedia_leader', 'dance_leader'];
+      return [
+        'leader', 'lider', 'líder', 'admin',
+        'main_minister', 'mainMinister',
+        'worship_leader', 'multimedia_leader', 'dance_leader', 'secretariat_leader',
+        'pastor', 'pastor_titular', 'pastor_auxiliar'
+      ];
+    }
+
+    function isPrivilegedUserRole(role) {
+      return role in [
+        'líder', 'lider', 'leader', 'admin', 'super_admin',
+        'pastor', 'pastor_titular', 'pastor_auxiliar',
+        'main_minister', 'mainMinister'
+      ];
     }
 
     function isLeader() {
       return isSignedIn() && (
         isSuperAdmin() ||
-        myData().get('role', '') in ['líder', 'pastor', 'pastor_titular', 'pastor_auxiliar'] ||
+        isPrivilegedUserRole(myData().get('role', '')) ||
         myRoles().get('worship', []).hasAny(leaderRoles()) ||
         myRoles().get('multimedia', []).hasAny(leaderRoles()) ||
         myRoles().get('secretariat', []).hasAny(leaderRoles()) ||
@@ -81,7 +94,9 @@ service cloud.firestore {
       return rolesMap.get('worship', []).hasAny(leaderRoles()) ||
              rolesMap.get('multimedia', []).hasAny(leaderRoles()) ||
              rolesMap.get('secretariat', []).hasAny(leaderRoles()) ||
-             rolesMap.get('dance', []).hasAny(leaderRoles());
+             rolesMap.get('dance', []).hasAny(leaderRoles()) ||
+             rolesMap.get('tesouraria', []).hasAny(leaderRoles()) ||
+             rolesMap.get('treasury', []).hasAny(leaderRoles());
     }
 
     // --- Validation helpers ---
@@ -221,8 +236,8 @@ service cloud.firestore {
         (isLeader() && inChurch(incoming().get('churchId', ''))) ||
         (isOwner(userId) &&
          incoming().uid == userId &&
-         incoming().get('role', '') != 'líder' &&
-         incoming().get('role', '') != 'super_admin' &&
+         !isPrivilegedUserRole(incoming().get('role', '')) &&
+         incoming().get('super_admin', false) != true &&
          !grantsLeadership(incoming().get('roles', {})))
       );
 
@@ -235,14 +250,13 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['fcmTokens', 'notificationSettings', 'updatedAt']) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'fcmTokens', 'notificationSettings', 'name', 'phone', 'dataNascimento', 'instruments',
-            'vocalRange', 'danceStyles', 'danceGroups', 'level', 'photoURL', 'updatedAt', 'uid',
-            'emailVerified', 'email_verified', 'emailVerifiedAt'
+            'vocalRange', 'danceStyles', 'danceGroups', 'level', 'photoURL', 'updatedAt', 'uid'
           ]) ||
           (
             existing().get('churchId', '') == '' &&
             !grantsLeadership(incoming().get('roles', {})) &&
-            incoming().get('role', '') != 'líder' &&
-            incoming().get('role', '') != 'super_admin'
+            !isPrivilegedUserRole(incoming().get('role', '')) &&
+            incoming().get('super_admin', false) != true
           )
         ))
       );
@@ -306,30 +320,30 @@ service cloud.firestore {
 
     match /choreographies/{choreographyId} {
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
-      allow create: if isSignedIn() && (leadsChurch(incoming().get('churchId', '')) || inChurch(incoming().get('churchId', '')));
-      allow update: if isSignedIn() && (leadsChurch(existing().get('churchId', '')) || inChurch(existing().get('churchId', ''))) &&
+      allow create: if leadsChurch(incoming().get('churchId', ''));
+      allow update: if leadsChurch(existing().get('churchId', '')) &&
                     incoming().get('churchId', '') == existing().get('churchId', '');
-      allow delete: if isSignedIn() && leadsChurch(existing().get('churchId', ''));
+      allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
     match /dance_rehearsals/{rehearsalId} {
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
-      allow create: if isSignedIn() && (leadsChurch(incoming().get('churchId', '')) || inChurch(incoming().get('churchId', '')));
-      allow update: if isSignedIn() && (leadsChurch(existing().get('churchId', '')) || inChurch(existing().get('churchId', ''))) &&
+      allow create: if leadsChurch(incoming().get('churchId', ''));
+      allow update: if leadsChurch(existing().get('churchId', '')) &&
                     incoming().get('churchId', '') == existing().get('churchId', '');
-      allow delete: if isSignedIn() && leadsChurch(existing().get('churchId', ''));
+      allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
-    // 7. Visitantes: Isolamento Estrito
+    // 7. Visitantes: Isolamento Estrito (escrita restrita à liderança/secretaria; público usa API Admin)
     match /visitors/{visitorId} {
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
       allow create: if isValidId(visitorId) &&
                     incoming().id == visitorId &&
-                    (isSuperAdmin() || inChurch(incoming().get('churchId', '')));
+                    leadsChurch(incoming().get('churchId', ''));
       allow update: if isValidId(visitorId) &&
                     incoming().id == existing().id &&
                     incoming().get('churchId', '') == existing().get('churchId', '') &&
-                    (isSuperAdmin() || inChurch(existing().get('churchId', '')));
+                    leadsChurch(existing().get('churchId', ''));
       allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
@@ -338,11 +352,11 @@ service cloud.firestore {
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
       allow create: if isValidId(appointmentId) &&
                     incoming().id == appointmentId &&
-                    (isSuperAdmin() || inChurch(incoming().get('churchId', '')));
+                    leadsChurch(incoming().get('churchId', ''));
       allow update: if isValidId(appointmentId) &&
                     incoming().id == existing().id &&
                     incoming().get('churchId', '') == existing().get('churchId', '') &&
-                    (isSuperAdmin() || inChurch(existing().get('churchId', '')));
+                    leadsChurch(existing().get('churchId', ''));
       allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
@@ -351,24 +365,34 @@ service cloud.firestore {
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
       allow create: if isValidId(eventId) &&
                     incoming().id == eventId &&
-                    (isSuperAdmin() || inChurch(incoming().get('churchId', '')));
+                    leadsChurch(incoming().get('churchId', ''));
       allow update: if isValidId(eventId) &&
                     incoming().id == existing().id &&
                     incoming().get('churchId', '') == existing().get('churchId', '') &&
-                    (isSuperAdmin() || inChurch(existing().get('churchId', '')));
-      allow delete: if isSuperAdmin() || leadsChurch(existing().get('churchId', ''));
+                    leadsChurch(existing().get('churchId', ''));
+      allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
-    // 10. Escalas
+    // 10. Escalas (escrita completa restrita à liderança; voluntário confirma apenas própria presença)
     match /schedules/{scheduleId} {
+      function isVolunteerConfirmationOnly() {
+        let changed = incoming().diff(existing()).affectedKeys();
+        let confChanged = !changed.hasAny(['confirmations']) ||
+                          incoming().get('confirmations', {}).diff(existing().get('confirmations', {})).affectedKeys().hasOnly([request.auth.uid]);
+        return existing().members.hasAny([request.auth.uid]) &&
+               inChurch(existing().churchId) &&
+               changed.hasOnly(['confirmations', 'confirmedMembers', 'declinedMembers', 'updatedAt']) &&
+               confChanged;
+      }
+
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
       allow create: if isValidId(scheduleId) && isValidSchedule(incoming()) &&
                     incoming().id == scheduleId &&
-                    (isSuperAdmin() || inChurch(incoming().churchId) || leadsChurch(incoming().churchId));
+                    leadsChurch(incoming().churchId);
       allow update: if isValidId(scheduleId) && isValidSchedule(incoming()) &&
                     incoming().churchId == existing().churchId &&
-                    (isSuperAdmin() || inChurch(existing().churchId) || leadsChurch(existing().churchId) || (existing().members.hasAny([request.auth.uid]) && inChurch(existing().churchId)));
-      allow delete: if leadsChurch(existing().get('churchId', '')) || isSuperAdmin();
+                    (leadsChurch(existing().churchId) || isVolunteerConfirmationOnly());
+      allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
     // 11. Playlists
@@ -376,11 +400,11 @@ service cloud.firestore {
       allow read: if isSuperAdmin() || inChurch(existing().get('churchId', ''));
       allow create: if isValidId(playlistId) && isValidPlaylist(incoming()) &&
                     incoming().id == playlistId &&
-                    (isSuperAdmin() || inChurch(incoming().churchId) || leadsChurch(incoming().churchId));
+                    leadsChurch(incoming().churchId);
       allow update: if isValidId(playlistId) && isValidPlaylist(incoming()) &&
                     incoming().churchId == existing().churchId &&
-                    (isSuperAdmin() || inChurch(existing().churchId) || leadsChurch(existing().churchId));
-      allow delete: if leadsChurch(existing().get('churchId', '')) || isSuperAdmin();
+                    leadsChurch(existing().churchId);
+      allow delete: if leadsChurch(existing().get('churchId', ''));
     }
 
     // 12. Tokens FCM e códigos
@@ -445,23 +469,23 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidBroadcast(incoming()) &&
                     incoming().id == broadcastId &&
                     incoming().senderId == request.auth.uid &&
-                    inChurch(incoming().churchId);
+                    leadsChurch(incoming().churchId);
 
       allow update: if isSignedIn() && isValidBroadcast(incoming()) &&
                     incoming().id == existing().id &&
                     incoming().churchId == existing().churchId &&
                     incoming().senderId == existing().senderId &&
-                    (isSuperAdmin() || (existing().senderId == request.auth.uid && inChurch(existing().churchId)) || leadsChurch(existing().churchId));
+                    leadsChurch(existing().churchId);
 
-      allow delete: if isSignedIn() && (
-        isSuperAdmin() ||
-        (existing().senderId == request.auth.uid && inChurch(existing().churchId)) ||
-        leadsChurch(existing().churchId)
-      );
+      allow delete: if isSignedIn() && leadsChurch(existing().churchId);
 
       match /readReceipts/{readUserId} {
-        allow read: if isSignedIn();
-        allow write: if isSignedIn() && (readUserId == request.auth.uid || isSuperAdmin());
+        allow read: if isSuperAdmin() ||
+                       readUserId == request.auth.uid ||
+                       leadsChurch(get(/databases/$(database)/documents/broadcasts/$(broadcastId)).data.churchId);
+        allow write: if isSuperAdmin() ||
+                        (readUserId == request.auth.uid &&
+                         inChurch(get(/databases/$(database)/documents/broadcasts/$(broadcastId)).data.churchId));
       }
     }
 
@@ -516,7 +540,8 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                     isValidNotification(incoming()) &&
-                    incoming().id == notificationId;
+                    incoming().id == notificationId &&
+                    (isSuperAdmin() || inChurch(incoming().get('churchId', '')));
 
       allow update: if isSignedIn() && (
         (existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])) ||

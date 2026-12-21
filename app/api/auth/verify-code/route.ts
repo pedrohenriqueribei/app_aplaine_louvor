@@ -1,12 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
+import { adminAuth } from "@/lib/firebase-admin";
 import {
   getVerificationRecord,
   updateVerificationRecord,
   markUserVerifiedServer,
 } from "@/lib/verificationCodesStore";
 
+async function authenticateUser(req: NextRequest): Promise<{ uid: string } | NextResponse> {
+  const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return NextResponse.json(
+      { error: "Autenticação obrigatória. Token Bearer não fornecido." },
+      { status: 401 }
+    );
+  }
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    return NextResponse.json(
+      { error: "Token de autenticação inválido." },
+      { status: 401 }
+    );
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    return { uid: decoded.uid };
+  } catch {
+    return NextResponse.json(
+      { error: "Sessão inválida ou expirada. Faça login novamente." },
+      { status: 401 }
+    );
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
+    const authResult = await authenticateUser(req);
+    if (authResult instanceof NextResponse) return authResult;
+
     const body = await req.json();
     const { userId, code } = body;
 
@@ -18,6 +48,13 @@ export async function POST(req: NextRequest) {
     }
 
     const cleanUserId = String(userId).trim();
+    if (authResult.uid !== cleanUserId) {
+      return NextResponse.json(
+        { error: "Você não tem permissão para validar outra conta." },
+        { status: 403 }
+      );
+    }
+
     const cleanCode = String(code).trim();
     if (cleanCode.length !== 6 || !/^\d{6}$/.test(cleanCode)) {
       return NextResponse.json(

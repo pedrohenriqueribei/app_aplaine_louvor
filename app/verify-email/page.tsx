@@ -18,8 +18,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
-import { auth, db } from "@/lib/firebase";
-import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { auth } from "@/lib/firebase";
 
 function VerifyEmailContent() {
   const router = useRouter();
@@ -60,9 +59,18 @@ function VerifyEmailContent() {
     }
 
     try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setErrorMessage("Sessão não encontrada. Faça login novamente para verificar seu e-mail.");
+        return;
+      }
+
       const res = await fetch("/api/auth/send-verification", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           email: targetEmail,
           userId: targetUserId,
@@ -80,7 +88,7 @@ function VerifyEmailContent() {
       } else {
         setCooldown(60);
         setCanResend(false);
-        if (data.devCode) {
+        if (process.env.NODE_ENV === "development" && data.devCode) {
           setPreviewDevCode(data.devCode);
         }
         if (isManualResend) {
@@ -177,9 +185,19 @@ function VerifyEmailContent() {
     setErrorMessage(null);
 
     try {
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        setErrorMessage("Sessão não encontrada. Faça login novamente para validar o código.");
+        setLoading(false);
+        return;
+      }
+
       const res = await fetch("/api/auth/verify-code", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
           userId: targetUserId,
           code: fullCode,
@@ -194,18 +212,9 @@ function VerifyEmailContent() {
         return;
       }
 
-      // Success! Update Auth Context state & Firestore on client side as well for safety
+      // Success! Verification status is persisted exclusively on the server (Admin SDK)
       markEmailVerified?.();
       if (user?.uid) {
-        try {
-          await updateDoc(doc(db, "users", user.uid), {
-            emailVerified: true,
-            email_verified: true,
-            emailVerifiedAt: serverTimestamp(),
-          });
-        } catch (clientErr) {
-          console.warn("Client side updateDoc fallback note:", clientErr);
-        }
         try {
           await refreshUserData?.();
         } catch (refreshErr) {
@@ -300,8 +309,8 @@ function VerifyEmailContent() {
                 </div>
               </div>
 
-              {/* DEMO / PREVIEW CODE HELPER BANNER */}
-              {previewDevCode && (
+              {/* DEVELOPMENT-ONLY CODE HELPER BANNER */}
+              {process.env.NODE_ENV === "development" && previewDevCode && (
                 <motion.div
                   initial={{ opacity: 0, y: -5 }}
                   animate={{ opacity: 1, y: 0 }}

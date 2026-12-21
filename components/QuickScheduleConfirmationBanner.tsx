@@ -250,6 +250,7 @@ export function QuickScheduleConfirmationBanner({
         await setDoc(doc(db, "notifications", notifId), {
           id: notifId,
           userId,
+          churchId: schedule.churchId || "",
           title: "Presença Confirmada!",
           body: `Você confirmou presença na escala de ${formatScheduleDate(schedule.date)}. Que Deus abençoe seu ministério!`,
           type: "schedule_confirmed",
@@ -313,6 +314,7 @@ export function QuickScheduleConfirmationBanner({
         await setDoc(doc(db, "notifications", notifId), {
           id: notifId,
           userId,
+          churchId: schedule.churchId || "",
           title: "Ausência Registrada",
           body: `Você informou impossibilidade para a escala de ${formatScheduleDate(schedule.date)}: "${finalReason}". A liderança foi comunicada.`,
           type: "schedule_declined",

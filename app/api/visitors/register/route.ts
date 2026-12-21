@@ -2,70 +2,88 @@ import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase-admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { saveVisitorToStore, getVisitorsStore, VisitorRecord } from "@/lib/visitorsStore";
+import { withTenantGuard, validateTenantAccess } from "@/lib/tenant-guard";
 
 export const dynamic = "force-dynamic";
 
 /**
  * GET /api/visitors/register?churchId=...
- * Returns visitors registered via public form for the given church
+ * Returns visitors registered via public form for the given church (restricted to leadership)
  */
-export async function GET(req: NextRequest) {
-  try {
+export const GET = withTenantGuard(
+  async (req: NextRequest, tenant) => {
     const { searchParams } = new URL(req.url);
-    const churchId = searchParams.get("churchId");
+    const requestedChurchId = searchParams.get("churchId")?.trim() || "";
 
-    let items: VisitorRecord[] = [];
+    validateTenantAccess(requestedChurchId || tenant.churchId, tenant);
 
-    // 1. Safely query adminDb if available
-    try {
-      let q: FirebaseFirestore.Query = adminDb.collection("visitors");
-      if (churchId) {
-        q = q.where("churchId", "==", churchId.trim());
-      }
-      const snap = await q.get();
-      if (!snap.empty) {
-        items = snap.docs.map((doc) => {
-          const d = doc.data();
-          return {
-            id: doc.id,
-            ...d,
-            createdAt:
-              typeof d.createdAt === "object" && d.createdAt && "toDate" in d.createdAt
-                ? d.createdAt.toDate().toISOString()
-                : String(d.createdAt || new Date().toISOString()),
-          } as VisitorRecord;
-        });
-      }
-    } catch (err: any) {
-      // Gracefully handle server IAM restrictions
-      const isPermissionDenied =
-        err?.code === 7 ||
-        err?.message?.includes("PERMISSION_DENIED") ||
-        err?.message?.includes("Missing or insufficient permissions");
+    const activeChurchId = tenant.isSuperAdmin
+      ? requestedChurchId || tenant.churchId
+      : tenant.churchId;
 
-      if (!isPermissionDenied) {
-        console.warn("[Visitors API] adminDb query notice:", err?.message || err);
-      }
+    if (!activeChurchId && !tenant.isSuperAdmin) {
+      return NextResponse.json(
+        { error: "Identificador da igreja não informado." },
+        { status: 400 }
+      );
     }
 
-    // 2. Merge with resilient server store to guarantee no registrations are lost
-    const cached = getVisitorsStore(churchId || undefined);
-    const idMap = new Map<string, VisitorRecord>();
-    items.forEach((item) => idMap.set(item.id, item));
-    cached.forEach((item) => {
-      if (!idMap.has(item.id)) {
-        idMap.set(item.id, item);
+    try {
+      let items: VisitorRecord[] = [];
+
+      // 1. Safely query adminDb if available
+      try {
+        let q: FirebaseFirestore.Query = adminDb.collection("visitors");
+        if (activeChurchId) {
+          q = q.where("churchId", "==", activeChurchId);
+        }
+        const snap = await q.get();
+        if (!snap.empty) {
+          items = snap.docs.map((doc) => {
+            const d = doc.data();
+            return {
+              id: doc.id,
+              ...d,
+              createdAt:
+                typeof d.createdAt === "object" && d.createdAt && "toDate" in d.createdAt
+                  ? d.createdAt.toDate().toISOString()
+                  : String(d.createdAt || new Date().toISOString()),
+            } as VisitorRecord;
+          });
+        }
+      } catch (err: any) {
+        const isPermissionDenied =
+          err?.code === 7 ||
+          err?.message?.includes("PERMISSION_DENIED") ||
+          err?.message?.includes("Missing or insufficient permissions");
+
+        if (!isPermissionDenied) {
+          console.warn("[Visitors API] adminDb query notice:", err?.message || err);
+        }
       }
-    });
 
-    const allVisitors = Array.from(idMap.values());
-    allVisitors.sort((a, b) => new Date(b.firstVisit || 0).getTime() - new Date(a.firstVisit || 0).getTime());
+      // 2. Merge with resilient server store scoped to the authorized church
+      const cached = getVisitorsStore(activeChurchId || undefined);
+      const idMap = new Map<string, VisitorRecord>();
+      items.forEach((item) => idMap.set(item.id, item));
+      cached.forEach((item) => {
+        if (!idMap.has(item.id)) {
+          idMap.set(item.id, item);
+        }
+      });
 
-    return NextResponse.json({ visitors: allVisitors });
-  } catch (err: any) {
-    return NextResponse.json({ visitors: getVisitorsStore() });
-  }
-}
+      const allVisitors = Array.from(idMap.values());
+      allVisitors.sort(
+        (a, b) => new Date(b.firstVisit || 0).getTime() - new Date(a.firstVisit || 0).getTime()
+      );
+
+      return NextResponse.json({ visitors: allVisitors });
+    } catch {
+      return NextResponse.json({ visitors: getVisitorsStore(activeChurchId || undefined) });
+    }
+  },
+  { requiredLeadership: true }
+);
 
 export async function POST(req: NextRequest) {
   try {

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomInt } from "crypto";
 import { findUserByEmail, getResetRecord, saveResetCode } from "@/lib/passwordResetStore";
+import { isDevOtpPreviewAllowed, sendTransactionalEmail } from "@/lib/email";
 import firebaseConfig from "@/firebase-applet-config.json";
 
 export async function POST(req: NextRequest) {
@@ -45,23 +47,53 @@ export async function POST(req: NextRequest) {
     // 2. Locate user
     const user = await findUserByEmail(cleanEmail);
 
-    // 3. Generate secure 6-digit numeric OTP code (e.g. 839201)
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    // 3. Generate cryptographically secure 6-digit numeric OTP code
+    const code = randomInt(100000, 1000000).toString();
     const expiresAt = now + 15 * 60 * 1000; // 15 minutes expiration
 
     // 4. Save record
     await saveResetCode(cleanEmail, code, expiresAt, user?.uid);
 
-    console.log(
-      `========================================================================\n` +
-      `[APPLANE - RECUPERAÇÃO DE SENHA] Código de 6 dígitos gerado!\n` +
-      `Destinatário: ${cleanEmail} (UID: ${user?.uid || "N/A"})\n` +
-      `Código OTP: ${code}\n` +
-      `Expira em: 15 minutos (${new Date(expiresAt).toLocaleTimeString()})\n` +
-      `========================================================================`
-    );
+    const devPreview = isDevOtpPreviewAllowed();
 
-    // 5. Trigger Firebase Auth transactional email as complementary dispatch
+    // 5. Send OTP code via real transactional email provider (server-side)
+    const emailResult = await sendTransactionalEmail({
+      to: cleanEmail,
+      subject: "Código de recuperação de senha - Applane",
+      text: `Você solicitou a redefinição de senha no Applane. Seu código de 6 dígitos é: ${code}. Ele é válido por 15 minutos. Se você não solicitou isso, ignore este e-mail.`,
+      html: `<div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;">
+        <h2 style="color:#1e3a8a;margin-bottom:12px;">Recuperação de senha no Applane</h2>
+        <p style="color:#334155;">Use o código de 6 dígitos abaixo para redefinir sua senha:</p>
+        <div style="font-size:32px;font-weight:800;letter-spacing:6px;background:#eff6ff;color:#1e3a8a;padding:16px 20px;border-radius:12px;text-align:center;margin:20px 0;">${code}</div>
+        <p style="color:#64748b;font-size:13px;">Este código expira em 15 minutos. Se você não solicitou a redefinição, ignore este e-mail com segurança.</p>
+      </div>`,
+    });
+
+    if (!emailResult.sent && !devPreview) {
+      console.error(
+        `[APPLANE - RECUPERAÇÃO DE SENHA] Falha no provedor de e-mail transacional: ${emailResult.error}`
+      );
+      return NextResponse.json(
+        {
+          error:
+            "Serviço de envio de e-mail indisponível no momento. Tente novamente mais tarde.",
+        },
+        { status: 503 }
+      );
+    }
+
+    if (devPreview && !emailResult.sent) {
+      console.log(
+        `========================================================================\n` +
+        `[DEV - RECUPERAÇÃO DE SENHA] Código de 6 dígitos gerado!\n` +
+        `Destinatário: ${cleanEmail} (UID: ${user?.uid || "N/A"})\n` +
+        `Código OTP: ${code}\n` +
+        `Expira em: 15 minutos (${new Date(expiresAt).toLocaleTimeString()})\n` +
+        `========================================================================`
+      );
+    }
+
+    // 6. Trigger Firebase Auth transactional email as complementary dispatch
     const apiKey = (firebaseConfig as any)?.apiKey;
     if (apiKey) {
       try {
@@ -89,7 +121,7 @@ export async function POST(req: NextRequest) {
         "Se este e-mail estiver cadastrado, você receberá um código de redefinição de 6 dígitos.",
       expiresAt,
       cooldownRemaining: 60,
-      devCode: code,
+      ...(devPreview ? { devCode: code } : {}),
     });
   } catch (error: any) {
     console.error("Erro ao gerar código de redefinição de senha:", error);
