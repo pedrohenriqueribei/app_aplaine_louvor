@@ -274,4 +274,56 @@ export function formatScheduleDate(dateStr: any): string {
   return dateStr;
 }
 
+/**
+ * Validates that a redirect target is a strictly safe internal relative path.
+ * Blocks absolute URLs, protocol-relative URLs (//evil.com), backslashes, and control characters.
+ */
+export function sanitizeRedirectPath(
+  raw: string | null | undefined,
+  fallback = "/dashboard"
+): string {
+  if (!raw || typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
+  if (trimmed.includes("\\") || /[\u0000-\u001F\u007F]/.test(trimmed)) return fallback;
+
+  try {
+    const parsed = new URL(trimmed, "https://app.local");
+    if (parsed.origin !== "https://app.local") return fallback;
+    if (!parsed.pathname.startsWith("/") || parsed.pathname.startsWith("//")) return fallback;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Sanitizes external URLs, permitting only explicit http:// or https:// protocols.
+ * Returns the normalized URL string or null if invalid or unsafe (e.g. javascript:, data:).
+ */
+export function sanitizeExternalUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks whether a string is a valid http:// or https:// external URL.
+ */
+export function isValidExternalUrl(raw: string | null | undefined): boolean {
+  return sanitizeExternalUrl(raw) !== null;
+}
+
 

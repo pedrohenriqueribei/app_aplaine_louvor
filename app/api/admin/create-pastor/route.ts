@@ -209,7 +209,7 @@ export async function POST(req: NextRequest) {
     const title = pastoralTitle === "Pastor Auxiliar" ? "Pastor Auxiliar" : "Pastor Titular";
     const pastorStatus = status === "inactive" ? "inactive" : "active";
 
-    // 1. Check if user already exists or create via Firebase Auth
+    // 1. Check if user already exists or create via Firebase Auth (NEVER generate synthetic pastor_ UIDs)
     let pastorUid = "";
     let isNewUser = false;
 
@@ -235,8 +235,21 @@ export async function POST(req: NextRequest) {
           });
           pastorUid = newUser.uid;
         } catch (createErr: any) {
-          // If Identity Toolkit API service disabled on server host, use REST API with apiKey
-          if (firebaseConfig.apiKey) {
+          if (createErr?.code === "auth/email-already-exists") {
+            try {
+              const existingAuth = await adminAuth.getUserByEmail(cleanEmail);
+              pastorUid = existingAuth.uid;
+              isNewUser = false;
+            } catch {
+              return NextResponse.json(
+                {
+                  error:
+                    "Este e-mail já existe no Firebase Authentication, mas não foi possível resolver o UID real no servidor. Verifique as permissões IAM do Admin SDK.",
+                },
+                { status: 409 }
+              );
+            }
+          } else if (firebaseConfig.apiKey) {
             const signUpRes = await fetch(
               `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebaseConfig.apiKey}`,
               {
@@ -255,7 +268,13 @@ export async function POST(req: NextRequest) {
               pastorUid = signUpData.localId;
               isNewUser = true;
             } else if (signUpData.error?.message === "EMAIL_EXISTS") {
-              pastorUid = `pastor_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
+              return NextResponse.json(
+                {
+                  error:
+                    "Este e-mail já está cadastrado no Firebase Authentication e o UID real não pôde ser obtido automaticamente. Vincule a conta existente usando o UID real do Auth.",
+                },
+                { status: 409 }
+              );
             } else {
               throw new Error(signUpData.error?.message || createErr.message);
             }
@@ -264,8 +283,20 @@ export async function POST(req: NextRequest) {
           }
         }
       } else {
-        // Fallback to REST API with apiKey if adminAuth service disabled
-        if (firebaseConfig.apiKey) {
+        // Fallback: check if email already exists in Firestore users with a valid non-synthetic UID
+        try {
+          const existingSnap = await adminDb
+            .collection("users")
+            .where("email", "==", cleanEmail)
+            .limit(1)
+            .get();
+          if (!existingSnap.empty && !existingSnap.docs[0].id.startsWith("pastor_")) {
+            pastorUid = existingSnap.docs[0].id;
+          }
+        } catch {}
+
+        // If still missing and Identity Toolkit REST API is configured, attempt creation
+        if (!pastorUid && firebaseConfig.apiKey) {
           const signUpRes = await fetch(
             `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebaseConfig.apiKey}`,
             {
@@ -283,17 +314,35 @@ export async function POST(req: NextRequest) {
           if (signUpData.localId) {
             pastorUid = signUpData.localId;
             isNewUser = true;
+          } else if (signUpData.error?.message === "EMAIL_EXISTS") {
+            return NextResponse.json(
+              {
+                error:
+                  "Este e-mail já está cadastrado no Firebase Authentication, mas o servidor não conseguiu resolver o UID real via Admin SDK.",
+              },
+              { status: 409 }
+            );
           } else {
-            pastorUid = `pastor_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
+            return NextResponse.json(
+              {
+                error: "Não foi possível criar ou localizar a conta no Firebase Authentication.",
+                details: signUpData.error?.message || e.message,
+              },
+              { status: 500 }
+            );
           }
-        } else {
-          pastorUid = `pastor_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
         }
       }
     }
 
-    if (!pastorUid) {
-      pastorUid = `pastor_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
+    if (!pastorUid || pastorUid.startsWith("pastor_")) {
+      return NextResponse.json(
+        {
+          error:
+            "Não foi possível resolver um UID real do Firebase Authentication para este e-mail. Criação cancelada para evitar registros duplicados.",
+        },
+        { status: 409 }
+      );
     }
 
     // 2. Set custom claims if supported

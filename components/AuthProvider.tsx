@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { onAuthStateChanged, User, signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '@/lib/firebase';
-import { doc, getDoc, setDoc, updateDoc, serverTimestamp, query, where, getDocs, collection, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 
 interface AuthContextType {
   user: User | null;
@@ -175,61 +175,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setUserData(currentData);
             saveUserCache(user.uid, currentData);
           } else if (userDoc && !userDoc.exists()) {
-            let existingPreCreatedUser = null;
-            let existingPreCreatedDocId = null;
-            if (user.email) {
-              try {
-                const q = query(collection(db, 'users'), where('email', '==', user.email));
-                const snap = await getDocs(q);
-                for (const d of snap.docs) {
-                  if (d.id !== user.uid) {
-                    existingPreCreatedUser = d.data();
-                    existingPreCreatedDocId = d.id;
-                    break;
-                  }
-                }
-              } catch (err) {
-                console.warn('Error searching for pre-created user by email:', err);
-              }
+            const newUserData = {
+              uid: user.uid,
+              name: user.displayName || 'Novo Integrante',
+              email: user.email,
+              phone: '',
+              instruments: [],
+              vocalRange: '',
+              churchId: '',
+              role: 'membro',
+              status: 'active',
+              roles: { worship: [], multimedia: [], secretariat: [], dance: [] },
+              createdAt: serverTimestamp()
+            };
+            try {
+              await setDoc(doc(db, 'users', user.uid), newUserData);
+            } catch (e) {
+              console.warn('Auth User Data Error on setDoc:', e);
             }
-
-            if (existingPreCreatedUser && existingPreCreatedDocId) {
-              const mergedUserData = {
-                ...existingPreCreatedUser,
-                uid: user.uid,
-                updatedAt: serverTimestamp()
-              };
-              try {
-                await setDoc(doc(db, 'users', user.uid), mergedUserData);
-                await deleteDoc(doc(db, 'users', existingPreCreatedDocId));
-                console.log(`Merged and cleaned up pre-created user document ${existingPreCreatedDocId} for auth user ${user.uid}`);
-              } catch (e) {
-                console.warn('Auth User Data Error on merging user profiles:', e);
-              }
-              setUserData(mergedUserData);
-              saveUserCache(user.uid, mergedUserData);
-            } else {
-              const newUserData = {
-                uid: user.uid,
-                name: user.displayName || 'Novo Integrante',
-                email: user.email,
-                phone: '',
-                instruments: [],
-                vocalRange: '',
-                churchId: '',
-                status: 'active',
-                roles: { worship: [], multimedia: [], secretariat: [], dance: [] },
-                createdAt: serverTimestamp()
-              };
-              try {
-                await setDoc(doc(db, 'users', user.uid), newUserData);
-              } catch (e) {
-                console.warn('Auth User Data Error on setDoc:', e);
-              }
-              const stateData = { ...newUserData, createdAt: new Date().toISOString() };
-              setUserData(stateData);
-              saveUserCache(user.uid, stateData);
-            }
+            const stateData = { ...newUserData, createdAt: new Date().toISOString() };
+            setUserData(stateData);
+            saveUserCache(user.uid, stateData);
           } else {
             // Firestore is offline or still connecting; use safe fallback/cached data so user is not blocked
             if (!cached) {

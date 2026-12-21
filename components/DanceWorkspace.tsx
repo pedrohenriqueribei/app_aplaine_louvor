@@ -37,7 +37,7 @@ import {
 import { db } from "@/lib/firebase";
 import { useAuth } from "@/components/AuthProvider";
 import { motion, AnimatePresence } from "motion/react";
-import { cn } from "@/lib/utils";
+import { cn, sanitizeExternalUrl } from "@/lib/utils";
 import { BallerinaIcon } from "@/components/BallerinaIcon";
 
 interface DanceGroup {
@@ -185,6 +185,7 @@ export default function DanceWorkspace({ churchId }: DanceWorkspaceProps) {
   });
 
   const [submitting, setSubmitting] = useState(false);
+  const [choreoFormError, setChoreoFormError] = useState<string | null>(null);
 
   // Permission: user is dance leader, church leader, or admin
   const isLeader =
@@ -341,30 +342,49 @@ export default function DanceWorkspace({ churchId }: DanceWorkspaceProps) {
         groupId: groups[0]?.id || "",
       });
     }
+    setChoreoFormError(null);
     setIsChoreoModalOpen(true);
   };
 
   const handleSaveChoreo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!choreoFormData.title.trim()) return;
+    setChoreoFormError(null);
+
+    let normalizedMusicLink = "";
+    if (choreoFormData.musicLink.trim()) {
+      const safeUrl = sanitizeExternalUrl(choreoFormData.musicLink);
+      if (!safeUrl) {
+        setChoreoFormError("Informe um link válido começando com http:// ou https://.");
+        return;
+      }
+      normalizedMusicLink = safeUrl;
+    }
+
+    const payload = {
+      ...choreoFormData,
+      musicLink: normalizedMusicLink,
+    };
+
     setSubmitting(true);
     try {
       if (editingChoreo) {
         await updateDoc(doc(db, "choreographies", editingChoreo.id), {
-          ...choreoFormData,
+          ...payload,
           updatedAt: serverTimestamp(),
         });
       } else {
         await addDoc(collection(db, "choreographies"), {
-          ...choreoFormData,
+          ...payload,
           churchId,
           createdAt: serverTimestamp(),
         });
       }
       setIsChoreoModalOpen(false);
       setEditingChoreo(null);
+      setChoreoFormError(null);
     } catch (err: any) {
-      alert("Erro ao salvar coreografia: " + err.message);
+      setChoreoFormError("Erro ao salvar coreografia: " + (err?.message || "tente novamente."));
     } finally {
       setSubmitting(false);
     }
@@ -693,16 +713,20 @@ export default function DanceWorkspace({ churchId }: DanceWorkspaceProps) {
                           {choreo.targetDate}
                         </span>
                       )}
-                      {choreo.musicLink && (
-                        <a
-                          href={choreo.musicLink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-rose-600 dark:text-rose-400 hover:underline font-bold inline-flex items-center gap-1"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-rose-600" /> Áudio / Vídeo
-                        </a>
-                      )}
+                      {(() => {
+                        const safeLink = sanitizeExternalUrl(choreo.musicLink);
+                        if (!safeLink) return null;
+                        return (
+                          <a
+                            href={safeLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-rose-600 dark:text-rose-400 hover:underline font-bold inline-flex items-center gap-1"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-rose-600" /> Áudio / Vídeo
+                          </a>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center gap-1">
@@ -1028,12 +1052,19 @@ export default function DanceWorkspace({ churchId }: DanceWorkspaceProps) {
                 <input
                   type="url"
                   value={choreoFormData.musicLink}
-                  onChange={(e) =>
-                    setChoreoFormData({ ...choreoFormData, musicLink: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setChoreoFormData({ ...choreoFormData, musicLink: e.target.value });
+                    if (choreoFormError) setChoreoFormError(null);
+                  }}
                   placeholder="https://..."
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl px-4 py-3 outline-none focus:ring-2 focus:ring-rose-500/20 font-medium"
                 />
+                {choreoFormError && (
+                  <p className="text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1.5 pt-1">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{choreoFormError}</span>
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">

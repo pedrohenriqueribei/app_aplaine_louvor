@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { auth } from "@/lib/firebase";
+import { sanitizeRedirectPath } from "@/lib/utils";
 
 function VerifyEmailContent() {
   const router = useRouter();
@@ -27,7 +28,7 @@ function VerifyEmailContent() {
 
   const emailParam = searchParams.get("email");
   const userIdParam = searchParams.get("userId");
-  const redirectPath = searchParams.get("redirect") || "/dashboard";
+  const redirectPath = sanitizeRedirectPath(searchParams.get("redirect"));
 
   // Effective email and userId (from URL query or from authenticated session)
   const targetEmail = emailParam || user?.email || userData?.email || "";
@@ -227,7 +228,8 @@ function VerifyEmailContent() {
 
       // Redirect to dashboard with verified indicator
       setTimeout(() => {
-        router.push(`${redirectPath}?verified=true`);
+        const separator = redirectPath.includes("?") ? "&" : "?";
+        router.push(`${redirectPath}${separator}verified=true`);
       }, 1500);
     } catch (err: any) {
       setErrorMessage("Erro de conexão ao validar o código. Tente novamente.");

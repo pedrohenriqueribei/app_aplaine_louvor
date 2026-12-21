@@ -18,7 +18,8 @@ export function middleware(request: NextRequest) {
 
   // Cabeçalhos de segurança estrita
   response.headers.set('X-Content-Type-Options', 'nosniff');
-  response.headers.set('X-Frame-Options', 'SAMEORIGIN');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), browsing-topics=()');
   response.headers.set('X-Tenant-Isolation', 'Strict-ABAC-RLS');
 
   if (queryChurchId) {

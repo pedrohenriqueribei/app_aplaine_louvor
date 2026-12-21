@@ -251,30 +251,31 @@ export default function AvailabilityPage() {
       const members = Array.from(membersMap.values());
       setTeamMembers(members);
 
-      const availabilityPromises = members.map(async (member) => {
-        const docId = `${member.uid}_${year}_${month}`;
-        try {
-          const snap = await getDoc(doc(db, "availability", docId));
-          if (snap.exists()) {
-            return {
-              id: docId,
-              userId: member.uid,
-              churchId: member.churchId || userData.churchId || "",
-              month,
-              year,
-              days: snap.data().days || [],
-              userName: member.name || "Integrante",
-              memberInfo: member,
-            };
-          }
-        } catch (err) {
-          console.warn(`Could not load availability for user ${member.uid}:`, err);
+      // Single batched query for all church availability records in the selected month
+      const availabilityQ = query(
+        collection(db, "availability"),
+        where("churchId", "==", userData.churchId),
+        where("year", "==", year),
+        where("month", "==", month)
+      );
+      const availabilitySnap = await getDocs(availabilityQ);
+      const enrichedRecords: AvailabilityRecord[] = [];
+      availabilitySnap.docs.forEach((docSnap) => {
+        const data = docSnap.data();
+        const uid = data.userId;
+        const member = membersMap.get(uid);
+        if (member) {
+          enrichedRecords.push({
+            userId: uid,
+            churchId: data.churchId || member.churchId || userData.churchId || "",
+            month,
+            year,
+            days: Array.isArray(data.days) ? data.days : [],
+            userName: member.name || "Integrante",
+            memberInfo: member,
+          });
         }
-        return null;
       });
-
-      const availabilityResults = await Promise.all(availabilityPromises);
-      const enrichedRecords = availabilityResults.filter(Boolean) as AvailabilityRecord[];
 
       setTeamAvailability(enrichedRecords);
     } catch (err: any) {

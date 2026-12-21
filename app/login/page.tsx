@@ -7,6 +7,7 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "motion/react";
 import { Mail, Lock, User as UserIcon, ArrowRight, ArrowLeft, AlertCircle, X, HelpCircle, CheckCircle2 } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { sanitizeRedirectPath } from "@/lib/utils";
 
 interface AuthErrorInfo {
   title: string;
@@ -157,7 +158,7 @@ function LoginForm() {
   const { user, signInWithEmail, signUpWithEmail, loading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectPath = searchParams.get("redirect") || "/dashboard";
+  const redirectPath = sanitizeRedirectPath(searchParams.get("redirect"));
   const emailParam = searchParams.get("email") || "";
   const resetSuccess = searchParams.get("resetSuccess") === "true";
 

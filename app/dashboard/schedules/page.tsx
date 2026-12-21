@@ -232,6 +232,7 @@ export default function SchedulesPage() {
   const [rehearsalTime, setRehearsalTime] = useState("");
   const [selectedPlaylistSongs, setSelectedPlaylistSongs] = useState<string[]>([]);
   const [savingPlaylist, setSavingPlaylist] = useState(false);
+  const [playlistError, setPlaylistError] = useState<string | null>(null);
   const [playlistSearchTerm, setPlaylistSearchTerm] = useState("");
   const [viewingSongDetails, setViewingSongDetails] = useState<Song | null>(null);
   const [copiedSheet, setCopiedSheet] = useState(false);
@@ -1016,26 +1017,31 @@ export default function SchedulesPage() {
         }
       }
 
-      const members = Array.from(membersMap.values());
+      const availabilityQ = query(
+        collection(db, "availability"),
+        where("churchId", "==", userData.churchId),
+        where("year", "==", year),
+        where("month", "==", month)
+      );
+      const availabilitySnap = await getDocs(availabilityQ);
+      const suffix = `_${year}_${month}`;
+      const records: { userId: string; days: number[] }[] = [];
 
-      const availabilityPromises = members.map(async (member) => {
-        const docId = `${member.uid}_${year}_${month}`;
-        try {
-          const snap = await getDoc(doc(db, "availability", docId));
-          if (snap.exists()) {
-            return {
-              userId: member.uid,
-              days: snap.data().days || [],
-            };
-          }
-        } catch (err) {
-          console.warn(`Could not load schedule availability for user ${member.uid}:`, err);
+      availabilitySnap.docs.forEach((docSnap) => {
+        const data = docSnap.data();
+        const uid =
+          typeof data.userId === "string" && data.userId
+            ? data.userId
+            : docSnap.id.endsWith(suffix)
+              ? docSnap.id.slice(0, -suffix.length)
+              : "";
+        if (uid && membersMap.has(uid)) {
+          records.push({
+            userId: uid,
+            days: Array.isArray(data.days) ? data.days : [],
+          });
         }
-        return null;
       });
-
-      const availabilityResults = await Promise.all(availabilityPromises);
-      const records = availabilityResults.filter(Boolean) as { userId: string; days: number[] }[];
 
       // Filter records to only those who are available on the specific day
       const availableUserIds = records
@@ -1175,6 +1181,7 @@ export default function SchedulesPage() {
     e.preventDefault();
     if (!playlistSchedule || !user) return;
 
+    setPlaylistError(null);
     setSavingPlaylist(true);
     try {
       const scheduleId = playlistSchedule.id;
@@ -1229,10 +1236,11 @@ export default function SchedulesPage() {
       setSelectedScheduleForView(updatedSchedule);
       setIsPlaylistModalOpen(false);
       setPlaylistSchedule(null);
+      setPlaylistError(null);
       await fetchSchedules();
     } catch (err) {
       console.error("Error saving playlist and rehearsal details:", err);
-      alert("Erro ao salvar os dados do ensaio e playlist.");
+      setPlaylistError("Erro ao salvar os dados do ensaio e playlist. Tente novamente.");
     } finally {
       setSavingPlaylist(false);
     }
@@ -7462,7 +7470,10 @@ export default function SchedulesPage() {
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6 transition-all animate-fadeIn">
           {/* Backdrop */}
           <div
-            onClick={() => setIsPlaylistModalOpen(false)}
+            onClick={() => {
+              setIsPlaylistModalOpen(false);
+              setPlaylistError(null);
+            }}
             className="absolute inset-0 bg-slate-950/60 dark:bg-slate-950/80 backdrop-blur-md transition-opacity"
           />
 
@@ -7483,7 +7494,10 @@ export default function SchedulesPage() {
                 </p>
               </div>
               <button
-                onClick={() => setIsPlaylistModalOpen(false)}
+                onClick={() => {
+                  setIsPlaylistModalOpen(false);
+                  setPlaylistError(null);
+                }}
                 className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all rounded-full"
               >
                 <X className="w-5 h-5" />
@@ -7492,6 +7506,14 @@ export default function SchedulesPage() {
 
             {/* Form */}
             <form onSubmit={handleSavePlaylist} className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-6">
+              {playlistError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-4 py-3 text-xs font-semibold text-rose-700 dark:text-rose-300"
+                >
+                  {playlistError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Rehearsal Date */}
                 <div className="space-y-2">

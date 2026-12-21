@@ -20,13 +20,16 @@ import {
   ChevronRight,
   Sparkles,
   Loader2,
+  AlertCircle,
+  CheckCircle2,
+  Building2,
+  User as UserIcon,
 } from "lucide-react";
 import {
   collection,
   query,
   where,
   getDocs,
-  addDoc,
   updateDoc,
   deleteDoc,
   doc,
@@ -37,6 +40,7 @@ import {
 import { db, handleFirestoreError, OperationType } from "@/lib/firebase";
 import { useAuth } from "@/components/AuthProvider";
 import { auditCreate, auditUpdate, auditDelete } from "@/lib/audit";
+import { sanitizeExternalUrl } from "@/lib/utils";
 
 interface Song {
   id: string;
@@ -50,6 +54,7 @@ interface Song {
   tags: string[];
   observations: string;
   ownerId: string;
+  churchId?: string;
   createdAt: any;
 }
 
@@ -63,16 +68,24 @@ const AVAILABLE_TAGS = [
 ];
 
 export default function SongsPage() {
-  const { user, userData } = useAuth();
+  const { user, userData, isSuperAdmin } = useAuth();
   const [songs, setSongs] = useState<Song[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [scopeTab, setScopeTab] = useState<"church" | "personal">("church");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingSong, setEditingSong] = useState<Song | null>(null);
   const [viewingSong, setViewingSong] = useState<Song | null>(null);
+  const [songToDelete, setSongToDelete] = useState<Song | null>(null);
+  const [deletingSong, setDeletingSong] = useState(false);
   const [searchingKey, setSearchingKey] = useState(false);
   const [searchingSheet, setSearchingSheet] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error" | "info";
+    message: string;
+  } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     title: "",
@@ -86,34 +99,58 @@ export default function SongsPage() {
     observations: "",
   });
 
+  const churchId = userData?.churchId || "";
+  const effectiveScope: "church" | "personal" =
+    scopeTab === "church" && churchId ? "church" : "personal";
+
+  const showFeedback = (
+    type: "success" | "error" | "info",
+    message: string,
+  ) => {
+    setFeedback({ type, message });
+    setTimeout(() => {
+      setFeedback((prev) => (prev?.message === message ? null : prev));
+    }, 5000);
+  };
+
   useEffect(() => {
     if (user) {
       fetchSongs();
     }
-  }, [user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, churchId, effectiveScope]);
 
   async function fetchSongs() {
     if (!user) return;
     setLoading(true);
     try {
-      // In this app, we fetch songs owned by the user
-      // But rules now allow church members to see each other's songs
-      const q = query(
-        collection(db, "songs"),
-        where("ownerId", "==", user.uid),
-        orderBy("createdAt", "desc"),
-      );
+      const q =
+        effectiveScope === "church" && churchId
+          ? query(
+              collection(db, "songs"),
+              where("churchId", "==", churchId),
+              orderBy("createdAt", "desc"),
+            )
+          : query(
+              collection(db, "songs"),
+              where("ownerId", "==", user.uid),
+              orderBy("createdAt", "desc"),
+            );
       const snap = await getDocs(q);
       const songsList = snap.docs.map(
-        (doc) =>
+        (docSnap) =>
           ({
-            id: doc.id,
-            ...doc.data(),
+            id: docSnap.id,
+            ...docSnap.data(),
           }) as Song,
       );
       setSongs(songsList);
     } catch (e) {
       handleFirestoreError(e, OperationType.LIST, "songs");
+      showFeedback(
+        "error",
+        "Não foi possível carregar o repertório. Tente novamente.",
+      );
     } finally {
       setLoading(false);
     }
@@ -122,13 +159,27 @@ export default function SongsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    setFormError(null);
+
+    const safeLink = sanitizeExternalUrl(formData.link);
+    if (!safeLink) {
+      setFormError(
+        "Informe um link válido começando com http:// ou https://.",
+      );
+      return;
+    }
+
+    const sanitizedPayload = {
+      ...formData,
+      link: safeLink,
+    };
 
     try {
       if (editingSong) {
         const songRef = doc(db, "songs", editingSong.id);
         const updatePayload = {
-          ...formData,
-          churchId: userData?.churchId || "",
+          ...sanitizedPayload,
+          churchId: editingSong.churchId || userData?.churchId || "",
           updatedAt: serverTimestamp(),
           updatedBy: user.uid,
         };
@@ -138,18 +189,19 @@ export default function SongsPage() {
         auditUpdate(
           "Song",
           editingSong.id,
-          formData.title || editingSong.title,
+          sanitizedPayload.title || editingSong.title,
           editingSong,
-          formData,
+          sanitizedPayload,
           {
-            churchId: userData?.churchId || "",
+            churchId: editingSong.churchId || userData?.churchId || "",
             departmentId: "louvor",
           }
         ).catch((err) => console.warn("Audit song update error:", err));
+        showFeedback("success", "Música atualizada com sucesso!");
       } else {
         const songRef = doc(collection(db, "songs"));
         const songData = {
-          ...formData,
+          ...sanitizedPayload,
           ownerId: user.uid,
           churchId: userData?.churchId || "",
           createdAt: serverTimestamp(),
@@ -164,13 +216,14 @@ export default function SongsPage() {
         auditCreate(
           "Song",
           songRef.id,
-          formData.title,
+          sanitizedPayload.title,
           songData,
           {
             churchId: userData?.churchId || "",
             departmentId: "louvor",
           }
         ).catch((err) => console.warn("Audit song create error:", err));
+        showFeedback("success", "Música cadastrada com sucesso!");
       }
 
       setIsModalOpen(false);
@@ -178,30 +231,40 @@ export default function SongsPage() {
       fetchSongs();
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, "songs");
+      setFormError(
+        "Não foi possível salvar a música. Verifique os dados e suas permissões.",
+      );
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Deseja realmente excluir esta música?")) return;
+  const confirmDeleteSong = async () => {
+    if (!songToDelete) return;
+    setDeletingSong(true);
     try {
-      const songToDelete = songs.find((s) => s.id === id);
+      const id = songToDelete.id;
       await deleteDoc(doc(db, "songs", id));
 
       // Record Audit Delete
       auditDelete(
         "Song",
         id,
-        songToDelete?.title || `Música (${id})`,
-        songToDelete || { id },
+        songToDelete.title || `Música (${id})`,
+        songToDelete,
         {
-          churchId: userData?.churchId || "",
+          churchId: songToDelete.churchId || userData?.churchId || "",
           departmentId: "louvor",
         }
       ).catch((err) => console.warn("Audit song delete error:", err));
 
+      setSongToDelete(null);
+      if (viewingSong?.id === id) setViewingSong(null);
+      showFeedback("success", "Música excluída com sucesso.");
       fetchSongs();
     } catch (e) {
-      handleFirestoreError(e, OperationType.DELETE, `songs/${id}`);
+      handleFirestoreError(e, OperationType.DELETE, `songs/${songToDelete.id}`);
+      showFeedback("error", "Não foi possível excluir esta música.");
+    } finally {
+      setDeletingSong(false);
     }
   };
 
@@ -218,17 +281,19 @@ export default function SongsPage() {
       observations: "",
     });
     setEditingSong(null);
+    setFormError(null);
   };
 
   const fetchOriginalKey = async () => {
     if (!user) return;
     if (!formData.title || !formData.artist) {
-      alert(
+      setFormError(
         "Preencha o título e o artista primeiro para buscar os dados originais.",
       );
       return;
     }
 
+    setFormError(null);
     setSearchingKey(true);
     try {
       const response = await fetch("/api/gemini/song-data", {
@@ -271,7 +336,7 @@ export default function SongsPage() {
       }
     } catch (error: any) {
       console.error("Error fetching song data:", error);
-      alert(
+      setFormError(
         error.message ||
           "Ocorreu um erro ao buscar os dados da música. Tente novamente em instantes.",
       );
@@ -283,10 +348,11 @@ export default function SongsPage() {
   const fetchChordSheet = async () => {
     if (!user) return;
     if (!formData.title || !formData.artist) {
-      alert("Preencha o título e o artista primeiro para buscar a cifra.");
+      setFormError("Preencha o título e o artista primeiro para buscar a cifra.");
       return;
     }
 
+    setFormError(null);
     setSearchingSheet(true);
     try {
       const response = await fetch("/api/gemini/song-data", {
@@ -312,11 +378,11 @@ export default function SongsPage() {
       if (result && result.length > 20) {
         setFormData((prev) => ({ ...prev, sheet: result }));
       } else {
-        alert("Não consegui encontrar uma cifra detalhada para esta música.");
+        setFormError("Não consegui encontrar uma cifra detalhada para esta música.");
       }
     } catch (error: any) {
       console.error("Error fetching sheet:", error);
-      alert(
+      setFormError(
         error.message || "Erro ao buscar a cifra. Por favor, tente novamente.",
       );
     } finally {
@@ -334,10 +400,11 @@ export default function SongsPage() {
   };
 
   const getYoutubeId = (url: string) => {
-    if (!url) return null;
+    const safe = sanitizeExternalUrl(url);
+    if (!safe) return null;
     const regExp =
       /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
-    const match = url.match(regExp);
+    const match = safe.match(regExp);
     return match && match[2].length === 11 ? match[2] : null;
   };
 
@@ -345,11 +412,11 @@ export default function SongsPage() {
     const matchesSearch =
       song.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
       song.artist.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      song.tags.some((tag) =>
+      (song.tags || []).some((tag) =>
         tag.toLowerCase().includes(searchTerm.toLowerCase()),
       );
 
-    const matchesTag = !selectedTag || song.tags.includes(selectedTag);
+    const matchesTag = !selectedTag || (song.tags || []).includes(selectedTag);
 
     return matchesSearch && matchesTag;
   });
@@ -357,7 +424,65 @@ export default function SongsPage() {
   if (!user) return null;
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-8 md:space-y-12">
+      {feedback && (
+        <div
+          role="alert"
+          className={`flex items-center justify-between gap-3 px-5 py-4 rounded-2xl border text-sm font-bold shadow-sm ${
+            feedback.type === "success"
+              ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+              : feedback.type === "error"
+                ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                : "bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {feedback.type === "success" ? (
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+            ) : (
+              <AlertCircle className="w-5 h-5 shrink-0" />
+            )}
+            <span className="truncate sm:whitespace-normal">{feedback.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="p-1 rounded-lg opacity-60 hover:opacity-100 transition-opacity cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {churchId && (
+        <div className="flex items-center gap-2 p-1.5 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-fit">
+          <button
+            type="button"
+            onClick={() => setScopeTab("church")}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+              effectiveScope === "church"
+                ? "bg-white dark:bg-slate-800 text-blue-800 dark:text-blue-300 shadow-sm"
+                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            Repertório da Igreja
+          </button>
+          <button
+            type="button"
+            onClick={() => setScopeTab("personal")}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+              effectiveScope === "personal"
+                ? "bg-white dark:bg-slate-800 text-blue-800 dark:text-blue-300 shadow-sm"
+                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+            }`}
+          >
+            <UserIcon className="w-4 h-4" />
+            Minhas Músicas
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
         <div className="relative flex-1 w-full max-w-xl">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300 dark:text-slate-700 w-5 h-5" />
@@ -376,7 +501,7 @@ export default function SongsPage() {
             resetForm();
             setIsModalOpen(true);
           }}
-          className="w-full md:w-auto flex items-center justify-center gap-3 bg-blue-800 text-white px-8 py-4 rounded-2xl font-bold shadow-xl shadow-blue-800/20 hover:scale-105 active:scale-95 transition-all"
+          className="w-full md:w-auto flex items-center justify-center gap-3 bg-blue-800 text-white px-8 py-4 rounded-2xl font-bold shadow-xl shadow-blue-800/20 hover:scale-105 active:scale-95 transition-all cursor-pointer"
         >
           <Plus className="w-5 h-5" />
           Adicionar Música
@@ -432,36 +557,43 @@ export default function SongsPage() {
                     <Music className="w-6 h-6" />
                   </div>
                   <div className="flex gap-2">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditingSong(song);
-                        setFormData({
-                          title: song.title,
-                          artist: song.artist,
-                          sheet: song.sheet || "",
-                          key: song.key,
-                          link: song.link,
-                          bpm: song.bpm || "",
-                          timeSignature: song.timeSignature || "",
-                          tags: song.tags || [],
-                          observations: song.observations || "",
-                        });
-                        setIsModalOpen(true);
-                      }}
-                      className="p-2 text-slate-300 dark:text-slate-700 hover:text-blue-800 dark:hover:text-blue-400 transition-colors"
-                    >
-                      <Edit2 size={18} />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDelete(song.id);
-                      }}
-                      className="p-2 text-slate-300 dark:text-slate-700 hover:text-red-600 transition-colors"
-                    >
-                      <Trash2 size={18} />
-                    </button>
+                    {song.ownerId === user.uid && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingSong(song);
+                          setFormError(null);
+                          setFormData({
+                            title: song.title,
+                            artist: song.artist,
+                            sheet: song.sheet || "",
+                            key: song.key,
+                            link: song.link,
+                            bpm: song.bpm || "",
+                            timeSignature: song.timeSignature || "",
+                            tags: song.tags || [],
+                            observations: song.observations || "",
+                          });
+                          setIsModalOpen(true);
+                        }}
+                        className="p-2 text-slate-300 dark:text-slate-700 hover:text-blue-800 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                        title="Editar música"
+                      >
+                        <Edit2 size={18} />
+                      </button>
+                    )}
+                    {(song.ownerId === user.uid || isSuperAdmin) && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSongToDelete(song);
+                        }}
+                        className="p-2 text-slate-300 dark:text-slate-700 hover:text-red-600 transition-colors cursor-pointer"
+                        title="Excluir música"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -475,7 +607,7 @@ export default function SongsPage() {
                 <div className="grid grid-cols-2 gap-4 mb-6">
                   <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-100 dark:border-slate-800">
                     <div className="text-[9px] font-black text-slate-400 dark:text-slate-600 uppercase tracking-widest mb-1">
-                      Tom Pessoal
+                      {effectiveScope === "church" ? "Tom" : "Tom Pessoal"}
                     </div>
                     <div className="text-sm font-black text-blue-800 dark:text-blue-400">
                       {song.key}
@@ -502,14 +634,21 @@ export default function SongsPage() {
                   ))}
                 </div>
 
-                <a
-                  href={song.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-3 w-full py-4 bg-slate-50 dark:bg-slate-800 rounded-2xl text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 hover:bg-blue-800 hover:text-white dark:hover:bg-blue-800 transition-all border border-slate-100 dark:border-slate-800"
-                >
-                  <Youtube className="w-4 h-4" /> Ver no YouTube
-                </a>
+                {(() => {
+                  const safeLink = sanitizeExternalUrl(song.link);
+                  if (!safeLink) return null;
+                  return (
+                    <a
+                      href={safeLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center justify-center gap-3 w-full py-4 bg-slate-50 dark:bg-slate-800 rounded-2xl text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 hover:bg-blue-800 hover:text-white dark:hover:bg-blue-800 transition-all border border-slate-100 dark:border-slate-800"
+                    >
+                      <Youtube className="w-4 h-4" /> Ver no YouTube
+                    </a>
+                  );
+                })()}
               </div>
             </div>
           ))}
@@ -607,16 +746,20 @@ export default function SongsPage() {
                     allowFullScreen
                   ></iframe>
                 </div>
-              ) : (
-                <a
-                  href={viewingSong.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-center gap-3 w-full py-6 bg-slate-50 dark:bg-slate-800 rounded-[2rem] text-sm font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 hover:bg-blue-800 hover:text-white transition-all border border-slate-100 dark:border-slate-800"
-                >
-                  <ExternalLink className="w-5 h-5" /> Abrir Link da Música
-                </a>
-              )}
+              ) : (() => {
+                const safeLink = sanitizeExternalUrl(viewingSong.link);
+                if (!safeLink) return null;
+                return (
+                  <a
+                    href={safeLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-3 w-full py-6 bg-slate-50 dark:bg-slate-800 rounded-[2rem] text-sm font-black uppercase tracking-widest text-slate-800 dark:text-slate-200 hover:bg-blue-800 hover:text-white transition-all border border-slate-100 dark:border-slate-800"
+                  >
+                    <ExternalLink className="w-5 h-5" /> Abrir Link da Música
+                  </a>
+                );
+              })()}
 
               {viewingSong.tags && viewingSong.tags.length > 0 && (
                 <div className="flex flex-wrap gap-2">
@@ -690,6 +833,15 @@ export default function SongsPage() {
             </p>
 
             <form onSubmit={handleSave} className="space-y-8">
+              {formError && (
+                <div
+                  role="alert"
+                  className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-start gap-2.5"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{formError}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div className="space-y-3">
                   <label className="text-[10px] font-black text-slate-400 dark:text-slate-600 uppercase tracking-widest flex items-center gap-2">
@@ -930,6 +1082,60 @@ export default function SongsPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {songToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            onClick={() => !deletingSong && setSongToDelete(null)}
+            className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm"
+          ></div>
+          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-[2.5rem] shadow-2xl p-8 border border-slate-200 dark:border-slate-800 space-y-6">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-xl font-display font-black text-slate-900 dark:text-slate-100">
+                  Excluir música?
+                </h3>
+                <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Tem certeza que deseja excluir{" "}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {songToDelete.title}
+                  </strong>
+                  ? Esta ação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={deletingSong}
+                onClick={() => setSongToDelete(null)}
+                className="flex-1 px-6 py-3.5 rounded-2xl font-bold text-xs uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingSong}
+                onClick={confirmDeleteSong}
+                className="flex-1 px-6 py-3.5 rounded-2xl font-bold text-xs uppercase tracking-wider bg-rose-600 hover:bg-rose-700 text-white shadow-lg shadow-rose-600/20 transition-all disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {deletingSong ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Excluindo...
+                  </>
+                ) : (
+                  "Confirmar Exclusão"
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

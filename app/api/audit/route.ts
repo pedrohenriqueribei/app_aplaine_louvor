@@ -257,9 +257,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Extract real client IP and user agent
-    const clientIp = extractClientIp(req.headers) || body.ipAddress || null;
-    const userAgent = req.headers.get('user-agent') || body.userAgent || null;
+    // Extract real client IP strictly from trusted reverse-proxy headers (never trust body.ipAddress)
+    const clientIp = extractClientIp(req.headers) || null;
+    const rawUserAgent = req.headers.get('user-agent') || null;
+    const userAgent = rawUserAgent ? rawUserAgent.slice(0, 512) : null;
 
     // Resolve approximate geolocation
     const { location, geoSummary } = await resolveIpLocation(clientIp, req.headers);

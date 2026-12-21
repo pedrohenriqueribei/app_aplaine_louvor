@@ -208,37 +208,56 @@ export async function resolveIpLocation(
 
   const cleanedIp = cleanIp(ip);
 
+  // Strict IP syntax guard (IPv4 or IPv6 only) to avoid SSRF or malformed upstream paths
+  const isValidIpv4 = /^(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(cleanedIp);
+  const isValidIpv6 = /^[0-9a-fA-F:]+$/.test(cleanedIp) && cleanedIp.includes(':');
+  if (!isValidIpv4 && !isValidIpv6) {
+    const invalidLoc: AuditLocationInfo = {
+      city: 'Localização Desconhecida',
+      region: null,
+      region_code: null,
+      country: 'Internet Pública',
+      country_code: null,
+      timezone: 'America/Sao_Paulo',
+      isp: 'Provedor de Conexão',
+      org: null,
+      is_local: false,
+      is_approximate: true,
+    };
+    return { location: invalidLoc, geoSummary: formatGeoSummary(invalidLoc) };
+  }
+
   // 3. Cache lookup
   const cached = geoCache.get(cleanedIp);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return { location: cached.location, geoSummary: formatGeoSummary(cached.location) };
   }
 
-  // 4. Fast Geo API lookup with 1500ms timeout
+  // 4. Fast HTTPS Geo API lookup with 1500ms timeout
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1500);
 
-    const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(cleanedIp)}?fields=status,message,country,countryCode,region,regionName,city,lat,lon,timezone,isp,org`, {
+    const res = await fetch(`https://ipwho.is/${encodeURIComponent(cleanedIp)}`, {
       signal: controller.signal,
     });
     clearTimeout(timer);
 
     if (res.ok) {
       const data = await res.json();
-      if (data.status === 'success') {
+      if (data.success === true) {
         const rawCountry = data.country || '';
         const loc: AuditLocationInfo = {
           city: data.city || null,
-          region: data.regionName || null,
-          region_code: data.region || null,
+          region: data.region || null,
+          region_code: data.region_code || null,
           country: COUNTRY_TRANSLATIONS[rawCountry] || rawCountry,
-          country_code: data.countryCode || null,
-          timezone: data.timezone || null,
-          isp: data.isp || null,
-          org: data.org || null,
-          latitude: typeof data.lat === 'number' ? data.lat : null,
-          longitude: typeof data.lon === 'number' ? data.lon : null,
+          country_code: data.country_code || null,
+          timezone: data.timezone?.id || null,
+          isp: data.connection?.isp || null,
+          org: data.connection?.org || null,
+          latitude: typeof data.latitude === 'number' ? data.latitude : null,
+          longitude: typeof data.longitude === 'number' ? data.longitude : null,
           is_local: false,
           is_approximate: true,
         };

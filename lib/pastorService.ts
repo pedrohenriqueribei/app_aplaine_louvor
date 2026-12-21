@@ -1,22 +1,10 @@
-import { initializeApp, getApps, getApp } from "firebase/app";
-import {
-  getAuth,
-  createUserWithEmailAndPassword,
-  updateProfile,
-  signOut,
-  sendPasswordResetEmail,
-} from "firebase/auth";
+import { sendPasswordResetEmail } from "firebase/auth";
 import {
   doc,
   getDoc,
   setDoc,
   updateDoc,
-  collection,
-  addDoc,
   serverTimestamp,
-  query,
-  where,
-  getDocs,
 } from "firebase/firestore";
 import { db, auth } from "@/lib/firebase";
 import firebaseConfig from "@/firebase-applet-config.json";
@@ -42,19 +30,9 @@ export interface PastorActionResult {
 }
 
 /**
- * Retorna uma instância dedicada de autenticação isolada (Secondary App),
- * permitindo criar novos usuários no Firebase Auth sem desconectar a sessão ativa do Super Admin.
- */
-function getSecondaryAuth() {
-  const secondaryAppName = "ApplanePastorSecondaryAuth";
-  const existingApp = getApps().find((a) => a.name === secondaryAppName);
-  const app = existingApp || initializeApp(firebaseConfig, secondaryAppName);
-  return getAuth(app);
-}
-
-/**
- * Criação resiliente de conta pastoral com suporte a Firebase Auth (Secondary App)
- * e gravação direta no Firestore com as credenciais do Super Admin ativo.
+ * Criação segura de conta pastoral exclusivamente via backend (/api/admin/create-pastor),
+ * garantindo que o UID real do Firebase Authentication seja sempre resolvido pelo servidor
+ * sem criação client-side de documentos com UID sintético (pastor_*).
  */
 export async function createPastorAccount(
   input: CreatePastorInput
@@ -80,234 +58,88 @@ export async function createPastorAccount(
     throw new Error("O vínculo com a congregação (churchId) é obrigatório.");
   }
 
-  let pastorUid = "";
-  let isNewUser = false;
-  let resetLinkSent = false;
-
-  // 1. Criação no Firebase Auth via Secondary App isolada
-  try {
-    const secondaryAuth = getSecondaryAuth();
-    const userCredential = await createUserWithEmailAndPassword(
-      secondaryAuth,
-      cleanEmail,
-      password
-    );
-    pastorUid = userCredential.user.uid;
-    isNewUser = true;
-
-    try {
-      await updateProfile(userCredential.user, { displayName: cleanName });
-    } catch (profErr) {
-      console.warn("[pastorService] Não foi possível atualizar displayName do Auth:", profErr);
-    }
-
-    // Desconecta a instância secundária imediatamente para não manter sessão paralela
-    try {
-      await signOut(secondaryAuth);
-    } catch (soErr) {
-      console.warn("[pastorService] Aviso ao deslogar secondaryAuth:", soErr);
-    }
-  } catch (authErr: any) {
-    const errCode = authErr?.code || "";
-    // Caso o e-mail já exista no Firebase Auth
-    if (errCode === "auth/email-already-in-use" || String(authErr).includes("email-already-in-use")) {
-      console.info("[pastorService] E-mail já cadastrado no Auth. Buscando UID no Firestore...");
-      try {
-        const usersRef = collection(db, "users");
-        const q = query(usersRef, where("email", "==", cleanEmail));
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          pastorUid = snap.docs[0].id;
-        }
-      } catch (findErr) {
-        console.warn("[pastorService] Erro ao buscar usuário pré-existente no Firestore:", findErr);
-      }
-
-      // Se ainda não temos o UID, podemos consultar a REST API do Identity Toolkit
-      if (!pastorUid && firebaseConfig.apiKey) {
-        try {
-          const lookupRes = await fetch(
-            `https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${firebaseConfig.apiKey}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                identifier: cleanEmail,
-                continueUri: typeof window !== "undefined" ? window.location.origin : "http://localhost",
-              }),
-            }
-          );
-          // O usuário existe no Auth; usaremos o ID gerado ou o hash
-          console.info("[pastorService] Usuário confirmado no Identity Toolkit.");
-        } catch {
-          // ignore
-        }
-      }
-    } else {
-      console.error("[pastorService] Erro ao criar usuário no Auth:", authErr);
-      // Fornece mensagem amigável para o usuário
-      if (errCode === "auth/invalid-email") {
-        throw new Error("Formato de e-mail inválido. Verifique o endereço digitado.");
-      } else if (errCode === "auth/weak-password") {
-        throw new Error("A senha fornecida é muito fraca. Utilize uma senha com letras, números e símbolos.");
-      } else {
-        throw new Error(authErr.message || "Falha ao registrar credenciais no Firebase Auth.");
-      }
-    }
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error("Você precisa estar autenticado como Administrador Geral para cadastrar pastores.");
   }
 
-  // Se o pastorUid ainda não foi obtido (ex: email já em uso e sem doc prévio), gera UID determinístico ou busca
-  if (!pastorUid) {
-    pastorUid = `pastor_${cleanEmail.replace(/[^a-z0-9]/g, "_")}`;
-  }
-
-  // 2. Envio de link de convite / redefinição de primeiro acesso se solicitado
-  if (input.sendInviteLink) {
-    try {
-      if (typeof window !== "undefined" && auth) {
-        await sendPasswordResetEmail(auth, cleanEmail);
-        resetLinkSent = true;
-      } else if (firebaseConfig.apiKey) {
-        const resetRes = await fetch(
-          `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseConfig.apiKey}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              requestType: "PASSWORD_RESET",
-              email: cleanEmail,
-            }),
-          }
-        );
-        if (resetRes.ok) {
-          resetLinkSent = true;
-        }
-      }
-    } catch (inviteErr: any) {
-      console.warn("[pastorService] Aviso ao disparar link de convite por e-mail:", inviteErr);
-    }
-  }
-
-  // 3. Gravação/Atualização do perfil na coleção 'users' do Firestore
-  const pastorUserData: any = {
-    uid: pastorUid,
-    name: cleanName,
-    email: cleanEmail,
-    phone: cleanPhone,
-    churchId: churchId,
-    role: "pastor",
-    pastoralTitle: title,
-    status: pastorStatus,
-    emailVerified: true,
-    email_verified: true,
-    roles: {
-      worship: ["leader"],
-      multimedia: ["leader"],
-      dance: ["leader", "dance_leader"],
-      secretariat: ["leader", "admin"],
-      biblico: ["leader"],
-      acolhimento: ["leader"],
-      intercessao: ["leader"],
-      evangelismo: ["leader"],
-      tesouraria: ["leader"],
-      patrimonio: ["leader"],
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch("/api/admin/create-pastor", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
     },
-    updatedAt: serverTimestamp(),
-    updatedBy: auth.currentUser?.uid || "super_admin",
-  };
-
-  if (isNewUser) {
-    pastorUserData.createdAt = serverTimestamp();
-    pastorUserData.createdBy = auth.currentUser?.uid || "super_admin";
-  }
-
-  await setDoc(doc(db, "users", pastorUid), pastorUserData, { merge: true });
-
-  // 4. Vínculo do pastor na congregação ('churches/{churchId}')
-  const churchRef = doc(db, "churches", churchId);
-  const churchSnap = await getDoc(churchRef);
-  const churchData = churchSnap.exists() ? churchSnap.data() || {} : {};
-
-  const existingPastors: any[] = Array.isArray(churchData.pastors)
-    ? churchData.pastors
-    : [];
-  const updatedPastors = existingPastors.filter(
-    (p: any) => p.uid !== pastorUid && p.email !== cleanEmail
-  );
-
-  updatedPastors.push({
-    uid: pastorUid,
-    name: cleanName,
-    email: cleanEmail,
-    phone: cleanPhone,
-    title: title,
-    status: pastorStatus,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    body: JSON.stringify({
+      churchId,
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      pastoralTitle: title,
+      password,
+      status: pastorStatus,
+      sendInviteLink: Boolean(input.sendInviteLink),
+    }),
   });
 
-  const churchUpdates: any = {
-    pastors: updatedPastors,
-    updatedAt: serverTimestamp(),
-  };
-
-  if (title === "Pastor Titular" || !churchData.pastor) {
-    churchUpdates.pastor = cleanName;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(
+      data?.error ||
+        "Não foi possível criar ou vincular a conta pastoral no servidor."
+    );
   }
 
-  await updateDoc(churchRef, churchUpdates);
+  const pastorUid: string = data.pastor?.uid || "";
+  if (!pastorUid || pastorUid.startsWith("pastor_")) {
+    throw new Error(
+      "O servidor não retornou um UID válido do Firebase Authentication."
+    );
+  }
 
-  // 5. Registro de Auditoria (Audit Log)
+  // Sincronização secundária do cache client-side apenas quando o UID real já está confirmado
   try {
-    await addDoc(collection(db, "audit_logs"), {
-      id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      actor_user_id: auth.currentUser?.uid || "super_admin",
-      action: "CREATE",
-      entity_type: "PASTOR_ACCOUNT",
-      entity_id: pastorUid,
-      church_id: churchId,
-      created_at: new Date().toISOString(),
-      details: {
-        name: cleanName,
-        email: cleanEmail,
-        title: title,
-        status: pastorStatus,
-        isNewUser,
-        resetLinkSent,
+    const pastorUserData: any = {
+      uid: pastorUid,
+      name: cleanName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      churchId,
+      role: "pastor",
+      pastoralTitle: title,
+      status: pastorStatus,
+      emailVerified: true,
+      email_verified: true,
+      roles: {
+        worship: ["leader"],
+        multimedia: ["leader"],
+        dance: ["leader", "dance_leader"],
+        secretariat: ["leader", "admin"],
+        biblico: ["leader"],
+        acolhimento: ["leader"],
+        intercessao: ["leader"],
+        evangelismo: ["leader"],
+        tesouraria: ["leader"],
+        patrimonio: ["leader"],
       },
-    });
-  } catch (auditErr) {
-    console.warn("[pastorService] Falha não bloqueante ao registrar log de auditoria:", auditErr);
-  }
-
-  // 6. Sincronização secundária com rota interna de visitantes/info
-  try {
-    auth.currentUser
-      ?.getIdToken()
-      .then((token) =>
-        fetch("/api/visitors/church-info", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            id: churchId,
-            pastor: title === "Pastor Titular" ? cleanName : churchData.pastor || cleanName,
-          }),
-        })
-      )
-      .catch(() => {});
-  } catch {
-    // ignore
+      updatedAt: serverTimestamp(),
+      updatedBy: currentUser.uid,
+    };
+    if (data.pastor?.isNewUser) {
+      pastorUserData.createdAt = serverTimestamp();
+      pastorUserData.createdBy = currentUser.uid;
+    }
+    await setDoc(doc(db, "users", pastorUid), pastorUserData, { merge: true });
+  } catch (syncErr) {
+    console.warn("[pastorService] Perfil já persistido pelo servidor (sincronização local ignorada):", syncErr);
   }
 
   return {
     success: true,
-    message: `Conta pastoral criada com sucesso para ${cleanName}!`,
+    message: data.message || `Conta pastoral criada com sucesso para ${cleanName}!`,
     pastorUid,
-    isNewUser,
-    resetLinkSent,
+    isNewUser: Boolean(data.pastor?.isNewUser),
+    resetLinkSent: Boolean(data.resetLink),
   };
 }
 

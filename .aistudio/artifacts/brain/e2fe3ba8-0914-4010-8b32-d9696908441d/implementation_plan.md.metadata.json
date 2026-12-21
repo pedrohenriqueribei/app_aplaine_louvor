@@ -1,6 +1,0 @@
-{
-  "summary":  "Plano de implementação detalhado para o Perfil do Pastor e Cadastro Restrito, com isolamento multi-tenant estrito, aba de Pastores Responsáveis em /admin/dashboard/churches/[id], modal de cadastro seguro com geração de credenciais e link de convite, e proteção contra acesso cruzado entre igrejas.",
-  "updatedAt":  "2026-11-09T03:41:20.374588913Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}
