@@ -91,8 +91,11 @@ export async function POST(req: NextRequest) {
       usedAt: now,
     });
 
-    console.log(
-      `[APPLANE - RECUPERAÇÃO DE SENHA] Senha alterada com sucesso com hash bcrypt seguro para ${cleanEmail}`
+    console.info(
+      JSON.stringify({
+        event: "password_reset_completed",
+        timestamp: new Date(now).toISOString(),
+      })
     );
 
     return NextResponse.json({

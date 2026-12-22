@@ -84,8 +84,8 @@
 
 ## 5. Arquivos de Código Entregues
 
-1. **SQL Schema & RLS Policies:** `/sql/01_multi_tenant_rls_schema.sql`
-2. **Regras Hardened de Firestore:** `/firestore.rules`
+1. **Regras Hardened de Firestore:** `/firestore.rules` (fonte única ativa no runtime Firebase; schema SQL legado removido)
+2. **Regras de Firebase Storage:** `/storage.rules`
 3. **Middleware de Aplicação:** `/middleware.ts`
 4. **Guarda de Tenancy Server-Side:** `/lib/tenant-guard.ts`
 5. **APIs Protegidas:** `/app/api/agenda/events/route.ts`, `/app/api/announcements/route.ts`

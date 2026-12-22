@@ -2,12 +2,13 @@
 
 import React from 'react';
 import { AuditSecuritySettingsPanel } from '@/components/AuditSecuritySettingsPanel';
-import { ShieldCheck, ArrowLeft } from 'lucide-react';
+import { SuperAdminAccessPanel } from '@/components/SuperAdminAccessPanel';
+import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 
 export default function AdminSecurityPage() {
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-8">
       <div className="flex items-center gap-3 mb-2">
         <Link
           href="/admin/dashboard"
@@ -18,6 +19,7 @@ export default function AdminSecurityPage() {
         </Link>
       </div>
 
+      <SuperAdminAccessPanel />
       <AuditSecuritySettingsPanel />
     </div>
   );

@@ -389,34 +389,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const targetUid = targetUserId || auth.currentUser?.uid;
     if (!targetUid) return;
 
+    const normalizedPhotoURL = photoURL ? photoURL.trim() : null;
+    if (
+      normalizedPhotoURL &&
+      (!/^https:\/\//i.test(normalizedPhotoURL) || normalizedPhotoURL.length > 2048)
+    ) {
+      throw new Error(
+        "Formato inválido de foto de perfil. Use uma URL HTTPS armazenada no Firebase Storage."
+      );
+    }
+
     const isCurrent = !targetUserId || targetUserId === auth.currentUser?.uid;
 
     try {
-      // 1. Atualiza no Firestore (onde a foto em base64/URL é armazenada com segurança)
+      // 1. Atualiza no Firestore com URL HTTPS curta (sem blobs Base64)
       await updateDoc(doc(db, 'users', targetUid), {
-        photoURL: photoURL || null,
+        photoURL: normalizedPhotoURL,
         updatedAt: serverTimestamp(),
       });
 
       // 2. Atualiza o estado em memória para atualização instantânea em toda a interface
       if (isCurrent) {
         setUserData((prev: any) =>
-          prev ? { ...prev, photoURL: photoURL || null } : prev
+          prev ? { ...prev, photoURL: normalizedPhotoURL } : prev
         );
       }
 
-      // 3. Atualiza o perfil do Firebase Auth apenas se for URL válida curta (<= 2000 caracteres) ou remoção
-      // O Firebase Auth rejeita strings base64 longas com o erro auth/invalid-profile-attribute
+      // 3. Sincroniza a URL curta no perfil do Firebase Auth
       if (isCurrent && auth.currentUser) {
         try {
-          if (!photoURL) {
+          if (!normalizedPhotoURL) {
             await updateProfile(auth.currentUser, { photoURL: '' });
-          } else if (!photoURL.startsWith('data:') && photoURL.length <= 2000) {
-            await updateProfile(auth.currentUser, { photoURL });
+          } else {
+            await updateProfile(auth.currentUser, { photoURL: normalizedPhotoURL });
           }
           setUser({ ...auth.currentUser } as User);
         } catch (authErr) {
-          console.warn('Firebase Auth updateProfile photoURL ignorado (gerenciado pelo Firestore):', authErr);
+          console.warn('Firebase Auth updateProfile photoURL ignorado:', authErr);
         }
       }
     } catch (err) {

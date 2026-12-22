@@ -84,8 +84,11 @@ export async function POST(req: NextRequest) {
       resetTokenExpiresAt,
     });
 
-    console.log(
-      `[APPLANE - RECUPERAÇÃO DE SENHA] Código validado com sucesso para ${cleanEmail}`
+    console.info(
+      JSON.stringify({
+        event: "password_reset_code_verified",
+        timestamp: new Date(now).toISOString(),
+      })
     );
 
     return NextResponse.json({

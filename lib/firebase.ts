@@ -10,6 +10,7 @@ import {
   getDocFromServer
 } from 'firebase/firestore';
 import { getMessaging, isSupported } from 'firebase/messaging';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
@@ -50,6 +51,7 @@ const dbInstance = (() => {
 
 export const db = dbInstance;
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 
 // Messaging initialization - check for browser support and window existence
 export const messaging = typeof window !== 'undefined' 

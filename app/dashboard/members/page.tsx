@@ -248,10 +248,10 @@ export default function MembersPage() {
             finalInstruments.push({ id: key, label: customLabel, value: customLabel });
           } else {
             const labels: Record<string, string> = {
-              soprano: "Sopranoist (Vocal)",
-              contralto: "Contraltoist (Vocal)",
-              baritone: "Baritonoist (Vocal)",
-              mezzoSoprano: "Mezzo-Sopranoist (Vocal)"
+              soprano: "Soprano (Vocal)",
+              contralto: "Contralto (Vocal)",
+              baritone: "Barítono (Vocal)",
+              mezzoSoprano: "Mezzo-Soprano (Vocal)"
             };
             const lbl = labels[key] || key;
             finalInstruments.push({ id: key, label: lbl, value: key });
@@ -2530,6 +2530,7 @@ export default function MembersPage() {
           onClose={() => setPhotoTargetMember(null)}
           currentPhotoURL={photoTargetMember.photoURL}
           userName={photoTargetMember.name}
+          targetUserId={photoTargetMember.uid}
           onSavePhoto={async (newPhotoURL) => {
             await updateUserProfilePhoto(newPhotoURL, photoTargetMember.uid);
             setMembers((prev) =>

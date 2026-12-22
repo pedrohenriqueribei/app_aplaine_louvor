@@ -134,7 +134,7 @@ export async function POST(req: NextRequest) {
       );
     }
     console.warn('[Announcements API] Error saving announcement:', error?.message || error);
-    return NextResponse.json({ error: error?.message || 'Failed to save' }, { status: 500 });
+    return NextResponse.json({ error: error?.message || 'Erro ao salvar comunicado.' }, { status: 500 });
   }
 }
 
@@ -149,7 +149,7 @@ export async function DELETE(req: NextRequest) {
     const id = searchParams.get('id');
 
     if (!id) {
-      return NextResponse.json({ error: 'ID is required' }, { status: 400 });
+      return NextResponse.json({ error: 'O ID do comunicado é obrigatório.' }, { status: 400 });
     }
 
     // Validar propriedade do comunicado
@@ -188,6 +188,6 @@ export async function DELETE(req: NextRequest) {
       );
     }
     console.warn('[Announcements API] Error deleting announcement:', error?.message || error);
-    return NextResponse.json({ error: error?.message || 'Failed to delete' }, { status: 500 });
+    return NextResponse.json({ error: error?.message || 'Erro ao excluir comunicado.' }, { status: 500 });
   }
 }

@@ -51,7 +51,7 @@
             "quietHoursEnd": { "type": "string" }
           }
         },
-        "photoURL": { "type": "string", "description": "URL ou payload otimizado da foto de perfil do usuário" },
+        "photoURL": { "type": "string", "maxLength": 2048, "pattern": "^https://.+", "description": "URL HTTPS curta da foto de perfil armazenada no Firebase Storage" },
         "emailVerified": { "type": "boolean", "description": "Status de validação de e-mail do usuário" },
         "email_verified": { "type": "boolean", "description": "Status de validação de e-mail do usuário" },
         "emailVerifiedAt": { "type": "string", "format": "date-time", "description": "Data de verificação do e-mail" },

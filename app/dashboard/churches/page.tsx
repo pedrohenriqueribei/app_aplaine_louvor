@@ -640,7 +640,7 @@ export default function ChurchesPage() {
             <div className="flex gap-2.5">
               <button
                 onClick={() => {
-                  const text = `Acesso Pastoral Applaine:\nIgreja: ${createdCredentials.churchName}\nPastor: ${createdCredentials.pastorName}\nLogin: ${createdCredentials.pastorEmail}\nSenha: ${createdCredentials.pastorPass}\nLink: ${window.location.origin}/login`;
+                  const text = `Acesso Pastoral Applane:\nIgreja: ${createdCredentials.churchName}\nPastor: ${createdCredentials.pastorName}\nLogin: ${createdCredentials.pastorEmail}\nSenha: ${createdCredentials.pastorPass}\nLink: ${window.location.origin}/login`;
                   navigator.clipboard.writeText(text);
                   setCopiedCreds(true);
                   setTimeout(() => setCopiedCreds(false), 2500);

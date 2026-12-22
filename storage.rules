@@ -1,0 +1,66 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        (('super_admin' in request.auth.token) && request.auth.token.super_admin == true) ||
+        (('email' in request.auth.token) &&
+          ('email_verified' in request.auth.token) &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'pedrohenriqueribei@gmail.com')
+      );
+    }
+
+    function isValidProfileImage() {
+      return request.resource != null &&
+             request.resource.size < 2 * 1024 * 1024 &&
+             request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isChurchLeaderOfTarget(targetUserId) {
+      let actor = firestore.get(/databases/applaine-db-v2/documents/users/$(request.auth.uid)).data;
+      let target = firestore.get(/databases/applaine-db-v2/documents/users/$(targetUserId)).data;
+      let leaderRoles = [
+        'leader', 'lider', 'líder', 'admin',
+        'main_minister', 'mainMinister',
+        'worship_leader', 'multimedia_leader', 'dance_leader', 'secretariat_leader',
+        'pastor', 'pastor_titular', 'pastor_auxiliar'
+      ];
+      return actor.churchId is string &&
+             actor.churchId != '' &&
+             actor.churchId == target.churchId && (
+               actor.role in leaderRoles ||
+               actor.roles.get('worship', []).hasAny(leaderRoles) ||
+               actor.roles.get('multimedia', []).hasAny(leaderRoles) ||
+               actor.roles.get('secretariat', []).hasAny(leaderRoles) ||
+               actor.roles.get('dance', []).hasAny(leaderRoles)
+             );
+    }
+
+    // Fotos de perfil otimizadas (máx. 2 MB, apenas JPEG/PNG/WebP)
+    match /profile-photos/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               isValidProfileImage() &&
+                               fileName.matches('^[a-zA-Z0-9_\\-]+\\.(webp|jpg|jpeg|png)$') && (
+                                 request.auth.uid == userId ||
+                                 isSuperAdmin() ||
+                                 isChurchLeaderOfTarget(userId)
+                               );
+      allow delete: if isSignedIn() && (
+                         request.auth.uid == userId ||
+                         isSuperAdmin() ||
+                         isChurchLeaderOfTarget(userId)
+                       );
+    }
+
+    // Bloqueio padrão para qualquer outro caminho
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

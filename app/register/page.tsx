@@ -123,10 +123,10 @@ function RegisterForm() {
               finalInstruments.push({ id: key, label: customLabel, value: customLabel });
             } else {
               const labels: Record<string, string> = {
-                soprano: "Sopranoist (Vocal)",
-                contralto: "Contraltoist (Vocal)",
-                baritone: "Baritonoist (Vocal)",
-                mezzoSoprano: "Mezzo-Sopranoist (Vocal)"
+                soprano: "Soprano (Vocal)",
+                contralto: "Contralto (Vocal)",
+                baritone: "Barítono (Vocal)",
+                mezzoSoprano: "Mezzo-Soprano (Vocal)"
               };
               const lbl = labels[key] || key;
               finalInstruments.push({ id: key, label: lbl, value: key });

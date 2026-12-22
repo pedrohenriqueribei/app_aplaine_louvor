@@ -289,7 +289,7 @@ export default function VisitorsPage() {
             <h1>Seja Muito Bem-vindo(a)!</h1>
             <p>Aponte a câmera do seu celular para o QR Code abaixo para preencher seu cadastro de visitante:</p>
             <img src="${dataUrl}" alt="QR Code" />
-            <div class="footer">Acolhimento & Visitantes • Applaine</div>
+            <div class="footer">Acolhimento & Visitantes • Applane</div>
           </div>
           <script>
             window.onload = function() { window.print(); }

@@ -83,13 +83,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (devPreview && !emailResult.sent) {
-      console.log(
-        `========================================================================\n` +
-        `[DEV - RECUPERAÇÃO DE SENHA] Código de 6 dígitos gerado!\n` +
-        `Destinatário: ${cleanEmail} (UID: ${user?.uid || "N/A"})\n` +
-        `Código OTP: ${code}\n` +
-        `Expira em: 15 minutos (${new Date(expiresAt).toLocaleTimeString()})\n` +
-        `========================================================================`
+      console.info(
+        JSON.stringify({
+          event: "password_reset_code_generated",
+          delivery: "dev_preview",
+          expiresInMinutes: 15,
+          timestamp: new Date(now).toISOString(),
+        })
       );
     }
 

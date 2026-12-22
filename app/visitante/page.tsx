@@ -354,7 +354,7 @@ function VisitorFormContent() {
                     href="/"
                     className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95"
                   >
-                    <span>Conhecer o Applaine</span>
+                    <span>Conhecer o Applane</span>
                     <ArrowRight className="w-4 h-4" />
                   </Link>
                 </div>
@@ -918,7 +918,7 @@ function VisitorFormContent() {
         <p className="flex items-center justify-center gap-1.5">
           <span>{churchMeta?.name || "Igreja Local"}</span>
           <span>•</span>
-          <span>Plataforma Applaine</span>
+          <span>Plataforma Applane</span>
         </p>
       </footer>
     </div>

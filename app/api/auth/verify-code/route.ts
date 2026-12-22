@@ -118,7 +118,12 @@ export async function POST(req: NextRequest) {
     // 2. Mark user as verified in server databases (gracefully handling any IAM limitations)
     await markUserVerifiedServer(cleanUserId);
 
-    console.log(`[APPLANE] E-mail verificado com sucesso para usuário: ${cleanUserId}`);
+    console.info(
+      JSON.stringify({
+        event: "email_verification_completed",
+        timestamp: new Date(now).toISOString(),
+      })
+    );
 
     return NextResponse.json({
       success: true,

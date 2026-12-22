@@ -41,7 +41,6 @@ export default function AdminDashboard() {
         id: d.id,
         ...d.data()
       })) as Church[];
-      console.log('Churches fetched:', churchesData);
       setChurches(churchesData);
     } catch (error) {
       console.error('Error fetching churches data:', error);

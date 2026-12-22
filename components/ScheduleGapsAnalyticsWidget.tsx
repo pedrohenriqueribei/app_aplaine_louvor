@@ -468,7 +468,7 @@ export function ScheduleGapsAnalyticsWidget({
       `2. Incentivar músicos suplentes para instrumentos de base (Baixo e Bateria).`,
       `3. Manter o prazo de envio de disponibilidade no D-10.`,
       ``,
-      `Gerado via Applaine Church Suite.`,
+      `Gerado via Applane Church Suite.`,
     ];
 
     if (navigator?.clipboard) {

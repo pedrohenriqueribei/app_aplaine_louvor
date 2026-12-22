@@ -14,12 +14,15 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
+import { auth, storage } from "@/lib/firebase";
 
 interface ProfilePhotoCropModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentPhotoURL?: string | null;
   userName?: string;
+  targetUserId?: string;
   onSavePhoto: (photoURL: string | null) => Promise<void>;
 }
 
@@ -28,6 +31,7 @@ export function ProfilePhotoCropModal({
   onClose,
   currentPhotoURL,
   userName = "Integrante",
+  targetUserId,
   onSavePhoto,
 }: ProfilePhotoCropModalProps) {
   const [selectedImageSrc, setSelectedImageSrc] = useState<string | null>(null);
@@ -37,6 +41,7 @@ export function ProfilePhotoCropModal({
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -50,6 +55,7 @@ export function ProfilePhotoCropModal({
       setZoom(1);
       setPan({ x: 0, y: 0 });
       setErrorMsg(null);
+      setConfirmRemove(false);
     }
   }, [isOpen]);
 
@@ -195,28 +201,62 @@ export function ProfilePhotoCropModal({
 
       ctx.drawImage(img, destX, destY, destW, destH);
 
-      // Export as WebP with 0.8 quality, or JPEG fallback
-      let dataUrl = canvas.toDataURL("image/webp", 0.8);
-      if (!dataUrl.startsWith("data:image/webp")) {
-        dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+      const ownerUid = targetUserId || auth.currentUser?.uid;
+      if (!ownerUid) {
+        throw new Error("Você precisa estar autenticado para atualizar a foto de perfil.");
       }
 
-      await onSavePhoto(dataUrl);
+      const canvasToBlob = (mimeType: string, quality: number) =>
+        new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mimeType, quality));
+
+      // Export as WebP with 0.82 quality, or JPEG fallback
+      let blob = await canvasToBlob("image/webp", 0.82);
+      let extension = "webp";
+      let contentType = "image/webp";
+
+      if (!blob || blob.type !== "image/webp") {
+        blob = await canvasToBlob("image/jpeg", 0.85);
+        extension = "jpg";
+        contentType = "image/jpeg";
+      }
+
+      if (!blob) {
+        throw new Error("Não foi possível gerar o arquivo de imagem otimizado.");
+      }
+
+      const safeUid = ownerUid.replace(/[^a-zA-Z0-9_-]/g, "");
+      const storagePath = `profile-photos/${safeUid}/avatar_${Date.now()}.${extension}`;
+      const photoRef = ref(storage, storagePath);
+
+      await uploadBytes(photoRef, blob, {
+        contentType,
+        cacheControl: "public,max-age=31536000,immutable",
+      });
+
+      const downloadUrl = await getDownloadURL(photoRef);
+      await onSavePhoto(downloadUrl);
       onClose();
     } catch (err: any) {
       console.error("Erro ao salvar foto de perfil:", err);
-      setErrorMsg(err?.message || "Ocorreu um erro ao salvar a foto de perfil.");
+      const code = String(err?.code || "");
+      if (code === "storage/unauthorized" || code === "storage/retry-limit-exceeded") {
+        setErrorMsg(
+          "Sem permissão no Firebase Storage para salvar a imagem. Verifique se o Storage e as regras foram publicados."
+        );
+      } else {
+        setErrorMsg(err?.message || "Ocorreu um erro ao salvar a foto de perfil.");
+      }
     } finally {
       setSaving(false);
     }
-  }, [selectedImageSrc, zoom, pan, onSavePhoto, onClose]);
+  }, [selectedImageSrc, zoom, pan, targetUserId, onSavePhoto, onClose]);
 
   const handleRemovePhoto = async () => {
-    if (!confirm("Deseja realmente remover sua foto de perfil?")) return;
     setRemoving(true);
     setErrorMsg(null);
     try {
       await onSavePhoto(null);
+      setConfirmRemove(false);
       onClose();
     } catch (err: any) {
       console.error("Erro ao remover foto:", err);
@@ -328,19 +368,41 @@ export function ProfilePhotoCropModal({
                     <span className="text-xs text-slate-500">Foto atual configurada</span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleRemovePhoto}
-                    disabled={removing}
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors cursor-pointer"
-                  >
-                    {removing ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
+                  {confirmRemove ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemove(false)}
+                        disabled={removing}
+                        className="px-3 py-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRemovePhoto}
+                        disabled={removing}
+                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl transition-colors cursor-pointer"
+                      >
+                        {removing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        Confirmar Remoção
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemove(true)}
+                      disabled={removing}
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors cursor-pointer"
+                    >
                       <Trash2 className="w-4 h-4" />
-                    )}
-                    Remover Foto
-                  </button>
+                      Remover Foto
+                    </button>
+                  )}
                 </div>
               )}
             </div>

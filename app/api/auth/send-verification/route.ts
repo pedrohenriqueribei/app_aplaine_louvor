@@ -110,8 +110,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (devPreview && !emailResult.sent) {
-      console.log(
-        `[DEV - VERIFICAÇÃO DE E-MAIL] Código gerado para ${cleanEmail}: ${code} (Válido por 10 minutos)`
+      console.info(
+        JSON.stringify({
+          event: "email_verification_code_generated",
+          delivery: "dev_preview",
+          expiresInMinutes: 10,
+          timestamp: new Date(now).toISOString(),
+        })
       );
     }
 

@@ -450,6 +450,7 @@ export function PremiumPageHeader({
           onClose={() => setIsPhotoModalOpen(false)}
           currentPhotoURL={userData?.photoURL || user?.photoURL}
           userName={userData?.name || user?.displayName || "Meu Perfil"}
+          targetUserId={user.uid}
           onSavePhoto={async (newPhotoURL) => {
             await updateUserProfilePhoto(newPhotoURL);
           }}

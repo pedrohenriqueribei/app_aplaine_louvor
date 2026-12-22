@@ -1969,6 +1969,7 @@ export default function MusicianProfilePage() {
           onClose={() => setIsPhotoModalOpen(false)}
           currentPhotoURL={musician.photoURL || (id === user?.uid ? (userData?.photoURL || user?.photoURL) : null)}
           userName={musician.name}
+          targetUserId={String(id)}
           onSavePhoto={async (newPhotoURL) => {
             await updateUserProfilePhoto(newPhotoURL, id as string);
             setMusician((prev) => (prev ? { ...prev, photoURL: newPhotoURL } : prev));

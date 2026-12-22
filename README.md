@@ -30,11 +30,16 @@ npm run test:rules    # regras do Firestore no emulador
 
 Hospedado no Firebase App Hosting (`apphosting.yaml`), que roda sobre Cloud Run e
 fornece as Application Default Credentials usadas por `lib/firebase-admin.ts`.
+Preencha `NEXT_PUBLIC_SITE_URL` e `NEXT_PUBLIC_VAPID_KEY` no console antes de publicar.
 
-Regras e índices do Firestore são versionados e publicados à parte:
+> Nota: o repositório também mantém o workflow legado `.github/workflows/deploy.yml`
+> (`scripts/deploy-remote.sh` para VPS PM2). Caso o deploy em VPS não esteja mais em uso,
+> esses dois arquivos podem ser removidos com segurança para evitar divergência.
+
+Regras e índices do Firebase são versionados e publicados à parte:
 
 ```bash
-firebase deploy --only firestore:rules,firestore:indexes
+firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 
 ## Modelo de permissão

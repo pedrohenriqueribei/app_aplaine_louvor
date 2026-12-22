@@ -183,7 +183,12 @@ export async function applyPasswordUpdate(
   if (userId) {
     try {
       await adminAuth.updateUser(userId, { password: newPassword });
-      console.log(`[APPLANE] Senha atualizada no Firebase Auth para usuário: ${userId}`);
+      console.info(
+        JSON.stringify({
+          event: "auth_password_updated",
+          timestamp: nowIso,
+        })
+      );
     } catch (authErr: any) {
       const msg = String(authErr?.message || authErr || "");
       if (!msg.includes("identitytoolkit") && !msg.includes("PERMISSION_DENIED") && !msg.includes("403")) {

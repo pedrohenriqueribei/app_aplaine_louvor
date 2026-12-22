@@ -183,7 +183,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const allItems = useMemo(() => {
     const items = [...standardMenuItems];
     if (isSuperAdmin) {
-      items.push({ icon: ShieldAlert, label: 'Admin', href: '/dashboard/admin' });
+      items.push({ icon: ShieldAlert, label: 'Admin', href: '/admin/dashboard' });
     }
     return items;
   }, [isSuperAdmin]);
